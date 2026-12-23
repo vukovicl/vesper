@@ -1,12 +1,21 @@
 import { useSyncExternalStore } from 'react'
-import { isTableBookable, TABLES } from '../data/tables.ts'
+import { TABLES } from '../data/tables.ts'
 import type {
   AmbienceMode,
   CameraMode,
   PartySize,
   TimeSlot,
+  UserReservation,
   ZoneFilter,
 } from '../types/reservation.ts'
+import { getTableStatus } from '../utils/availability.ts'
+
+const RESERVATIONS_STORAGE_KEY = 'vesper_reservations_v1'
+
+export interface ToastNotification {
+  id: number
+  message: string
+}
 
 export interface BookingState {
   date: string
@@ -16,11 +25,18 @@ export interface BookingState {
   selectedTableId: string | null
   hoveredTableId: string | null
   ambienceMode: AmbienceMode
+  hasManualAmbienceOverride: boolean
   cameraMode: CameraMode
   /** Convenience flag synced with cameraMode === 'pov' */
   isSeatView: boolean
   /** Monotonic counter incremented when a programmatic camera transition is requested */
   cameraRequestId: number
+  /** Monotonic counter incremented when date/time/party/zone changes (drives 3D availability pulse) */
+  filterChangeTick: number
+  /** Persisted user reservations (loaded from localStorage) */
+  userReservations: UserReservation[]
+  /** Transient top notification banner */
+  toast: ToastNotification | null
 }
 
 export interface BookingActions {
@@ -37,6 +53,8 @@ export interface BookingActions {
   exitSeatView: () => void
   backToFloorPlan: () => void
   resetView: () => void
+  addReservation: (reservation: UserReservation) => void
+  dismissToast: () => void
 }
 
 export type BookingStore = BookingState & BookingActions
@@ -49,6 +67,46 @@ function getDefaultDateString(): string {
   return `${year}-${month}-${day}`
 }
 
+function loadStoredReservations(): UserReservation[] {
+  if (typeof window === 'undefined') return []
+  try {
+    const raw = window.localStorage.getItem(RESERVATIONS_STORAGE_KEY)
+    if (!raw) return []
+    const parsed: unknown = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (item): item is UserReservation =>
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as UserReservation).id === 'string' &&
+        typeof (item as UserReservation).tableId === 'string' &&
+        typeof (item as UserReservation).date === 'string' &&
+        typeof (item as UserReservation).timeSlot === 'string',
+    )
+  } catch {
+    return []
+  }
+}
+
+function persistReservations(reservations: UserReservation[]): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(
+      RESERVATIONS_STORAGE_KEY,
+      JSON.stringify(reservations),
+    )
+  } catch {
+    // Ignore storage quota / private mode failures
+  }
+}
+
+function getSuggestedAmbience(slot: TimeSlot): AmbienceMode {
+  return slot === '18:00' ? 'golden-hour' : 'candlelight'
+}
+
+let toastTimer: number | null = null
+let nextToastId = 1
+
 let state: BookingState = {
   date: getDefaultDateString(),
   timeSlot: '19:30',
@@ -57,9 +115,13 @@ let state: BookingState = {
   selectedTableId: null,
   hoveredTableId: null,
   ambienceMode: 'candlelight',
+  hasManualAmbienceOverride: false,
   cameraMode: 'overview',
   isSeatView: false,
   cameraRequestId: 0,
+  filterChangeTick: 0,
+  userReservations: loadStoredReservations(),
+  toast: null,
 }
 
 const listeners = new Set<() => void>()
@@ -80,55 +142,121 @@ function updateState(partial: Partial<BookingState>): void {
   emitChange()
 }
 
-function validateSelection(
-  selectedTableId: string | null,
-  timeSlot: TimeSlot,
-  partySize: PartySize,
-): string | null {
-  if (!selectedTableId) return null
-  const table = TABLES.find((t) => t.id === selectedTableId)
-  if (!table || !isTableBookable(table, timeSlot, partySize)) {
-    return null
+function scheduleToast(message: string): ToastNotification {
+  if (toastTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(toastTimer)
   }
-  return selectedTableId
+  const notification: ToastNotification = { id: nextToastId++, message }
+  if (typeof window !== 'undefined') {
+    toastTimer = window.setTimeout(() => {
+      if (state.toast?.id === notification.id) {
+        updateState({ toast: null })
+      }
+      toastTimer = null
+    }, 3500)
+  }
+  return notification
+}
+
+/**
+ * Validates the currently selected table against updated filter params.
+ * If invalid, exits Seat POV / Table Focus cleanly and returns a subtle toast.
+ */
+function guardSelectionAfterFilterChange(
+  nextDate: string,
+  nextTimeSlot: TimeSlot,
+  nextPartySize: PartySize,
+  nextReservations: UserReservation[],
+): Pick<BookingState, 'selectedTableId' | 'cameraMode' | 'cameraRequestId' | 'toast'> {
+  if (!state.selectedTableId) {
+    return {
+      selectedTableId: null,
+      cameraMode: state.cameraMode,
+      cameraRequestId: state.cameraRequestId,
+      toast: state.toast,
+    }
+  }
+
+  const table = TABLES.find((t) => t.id === state.selectedTableId)
+  const isStillAvailable =
+    table !== undefined &&
+    getTableStatus(
+      table,
+      nextDate,
+      nextTimeSlot,
+      nextPartySize,
+      nextReservations,
+    ) === 'available'
+
+  if (isStillAvailable) {
+    return {
+      selectedTableId: state.selectedTableId,
+      cameraMode: state.cameraMode,
+      cameraRequestId: state.cameraRequestId,
+      toast: state.toast,
+    }
+  }
+
+  const toast = scheduleToast(
+    `${state.selectedTableId} is unavailable for ${nextPartySize} guests at ${nextTimeSlot} — showing available tables`,
+  )
+
+  return {
+    selectedTableId: null,
+    cameraMode: 'overview',
+    cameraRequestId: state.cameraRequestId + 1,
+    toast,
+  }
 }
 
 export const bookingActions: BookingActions = {
   setDate(date) {
-    updateState({ date })
+    if (!date || date === state.date) return
+    const guarded = guardSelectionAfterFilterChange(
+      date,
+      state.timeSlot,
+      state.partySize,
+      state.userReservations,
+    )
+    updateState({
+      date,
+      filterChangeTick: state.filterChangeTick + 1,
+      ...guarded,
+    })
   },
 
   setTimeSlot(timeSlot) {
-    const validSelected = validateSelection(
-      state.selectedTableId,
+    if (timeSlot === state.timeSlot) return
+    const guarded = guardSelectionAfterFilterChange(
+      state.date,
       timeSlot,
       state.partySize,
+      state.userReservations,
     )
-    const droppedSelection = state.selectedTableId !== null && !validSelected
+    const nextAmbience = state.hasManualAmbienceOverride
+      ? state.ambienceMode
+      : getSuggestedAmbience(timeSlot)
+
     updateState({
       timeSlot,
-      selectedTableId: validSelected,
-      cameraMode: validSelected ? state.cameraMode : 'overview',
-      cameraRequestId: droppedSelection
-        ? state.cameraRequestId + 1
-        : state.cameraRequestId,
+      ambienceMode: nextAmbience,
+      filterChangeTick: state.filterChangeTick + 1,
+      ...guarded,
     })
   },
 
   setPartySize(partySize) {
-    const validSelected = validateSelection(
-      state.selectedTableId,
+    if (partySize === state.partySize) return
+    const guarded = guardSelectionAfterFilterChange(
+      state.date,
       state.timeSlot,
       partySize,
+      state.userReservations,
     )
-    const droppedSelection = state.selectedTableId !== null && !validSelected
     updateState({
       partySize,
-      selectedTableId: validSelected,
-      cameraMode: validSelected ? state.cameraMode : 'overview',
-      cameraRequestId: droppedSelection
-        ? state.cameraRequestId + 1
-        : state.cameraRequestId,
+      filterChangeTick: state.filterChangeTick + 1,
+      ...guarded,
     })
   },
 
@@ -139,6 +267,7 @@ export const bookingActions: BookingActions = {
       hoveredTableId: null,
       cameraMode: 'overview',
       cameraRequestId: state.cameraRequestId + 1,
+      filterChangeTick: state.filterChangeTick + 1,
     })
   },
 
@@ -158,10 +287,27 @@ export const bookingActions: BookingActions = {
       return
     }
     const table = TABLES.find((t) => t.id === tableId)
-    if (!table || !isTableBookable(table, state.timeSlot, state.partySize)) {
+    if (!table) return
+
+    const status = getTableStatus(
+      table,
+      state.date,
+      state.timeSlot,
+      state.partySize,
+      state.userReservations,
+    )
+    if (status !== 'available') {
       return
     }
+
+    // If clicking an available table outside the currently filtered zone, switch zone seamlessly
+    const nextZone =
+      state.activeZone !== 'all' && state.activeZone !== table.zone
+        ? table.zone
+        : state.activeZone
+
     updateState({
+      activeZone: nextZone,
       selectedTableId: tableId,
       hoveredTableId: null,
       cameraMode: 'table-focus',
@@ -175,13 +321,17 @@ export const bookingActions: BookingActions = {
   },
 
   setAmbienceMode(ambienceMode) {
-    updateState({ ambienceMode })
+    updateState({
+      ambienceMode,
+      hasManualAmbienceOverride: true,
+    })
   },
 
   toggleAmbienceMode() {
     updateState({
       ambienceMode:
         state.ambienceMode === 'candlelight' ? 'golden-hour' : 'candlelight',
+      hasManualAmbienceOverride: true,
     })
   },
 
@@ -232,6 +382,30 @@ export const bookingActions: BookingActions = {
       cameraMode: 'overview',
       cameraRequestId: state.cameraRequestId + 1,
     })
+  },
+
+  addReservation(reservation) {
+    const nextReservations = [...state.userReservations, reservation]
+    persistReservations(nextReservations)
+    const guarded = guardSelectionAfterFilterChange(
+      state.date,
+      state.timeSlot,
+      state.partySize,
+      nextReservations,
+    )
+    updateState({
+      userReservations: nextReservations,
+      filterChangeTick: state.filterChangeTick + 1,
+      ...guarded,
+    })
+  },
+
+  dismissToast() {
+    if (toastTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(toastTimer)
+      toastTimer = null
+    }
+    updateState({ toast: null })
   },
 }
 

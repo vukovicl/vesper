@@ -4,18 +4,18 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
 import {
   HALL_DIMENSIONS,
-  isTableBookable,
-  isTableEligibleForParty,
   PALETTE,
   TABLES,
   ZONE_DISPLAY_NAMES,
 } from '../data/tables.ts'
 import { useBookingStore } from '../store/useBookingStore.ts'
 import type {
+  AmbienceMode,
   PartySize,
   RestaurantTable,
   TableVisualStatus,
 } from '../types/reservation.ts'
+import { getTableStatus } from '../utils/availability.ts'
 import {
   createCandleGlowTexture,
   createTravertineMarbleTexture,
@@ -469,26 +469,81 @@ function PlaceSetting({
 }
 
 /**
- * Brass candlestick with cream wax pillar & organically flickering emissive flame + soft glow halo.
+ * Sleek miniature triangular tabletop tent stand placed on occupied/reserved tables.
+ */
+function ReservedTent({
+  position,
+  rotationY = 0.35,
+}: {
+  position: [number, number, number]
+  rotationY?: number
+}) {
+  return (
+    <group position={position} rotation={[0, rotationY, 0]}>
+      {/* Triangular A-frame obsidian tent body */}
+      <mesh
+        position={[0, 0.022, 0]}
+        rotation={[0, 0, Math.PI / 2]}
+        castShadow
+      >
+        <cylinderGeometry args={[0.028, 0.028, 0.115, 3]} />
+        <meshStandardMaterial color="#181412" roughness={0.48} metalness={0.28} />
+      </mesh>
+      {/* Brushed brass ridge accent along top spine */}
+      <mesh position={[0, 0.049, 0]}>
+        <boxGeometry args={[0.118, 0.005, 0.006]} />
+        <meshStandardMaterial color={PALETTE.brass} metalness={0.9} roughness={0.24} />
+      </mesh>
+      {/* Thin brushed brass base strips */}
+      <mesh position={[0, 0.004, 0.024]}>
+        <boxGeometry args={[0.116, 0.005, 0.004]} />
+        <meshStandardMaterial color={PALETTE.brass} metalness={0.88} roughness={0.26} />
+      </mesh>
+      <mesh position={[0, 0.004, -0.024]}>
+        <boxGeometry args={[0.116, 0.005, 0.004]} />
+        <meshStandardMaterial color={PALETTE.brass} metalness={0.88} roughness={0.26} />
+      </mesh>
+    </group>
+  )
+}
+
+/**
+ * Brass candlestick with cream wax pillar & smoothly damped flickering flame + soft halo sprite.
+ * Modulates cleanly between Candlelight (100%) and Golden Hour (~45%) and extinguishes smoothly.
  */
 function AnimatedCandle({
   position,
   lit,
   boosted,
+  ambienceMode,
   phaseOffset,
   glowMap,
 }: {
   position: [number, number, number]
   lit: boolean
   boosted: boolean
+  ambienceMode: AmbienceMode
   phaseOffset: number
   glowMap: THREE.CanvasTexture
 }) {
   const flameRef = useRef<THREE.Mesh>(null)
+  const flameMatRef = useRef<THREE.MeshStandardMaterial>(null)
   const haloRef = useRef<THREE.Sprite>(null)
+  const haloMatRef = useRef<THREE.SpriteMaterial>(null)
+  const powerRef = useRef(lit ? (ambienceMode === 'golden-hour' ? 0.45 : 1) : 0)
 
-  useFrame(({ clock }) => {
-    if (!lit) return
+  useFrame(({ clock }, delta) => {
+    const dt = Math.min(delta, 0.1)
+    const ambienceScale = ambienceMode === 'golden-hour' ? 0.45 : 1.0
+    const targetPower = !lit
+      ? 0
+      : boosted
+        ? Math.max(1.2, ambienceScale * 1.3)
+        : ambienceScale
+
+    powerRef.current = THREE.MathUtils.damp(powerRef.current, targetPower, 3.6, dt)
+    const p = powerRef.current
+
     const t = clock.getElapsedTime()
     const flicker =
       Math.sin(t * 7.2 + phaseOffset) * 0.08 +
@@ -496,17 +551,24 @@ function AnimatedCandle({
     const sway = Math.sin(t * 5.4 + phaseOffset * 0.7) * 0.004
 
     if (flameRef.current) {
+      flameRef.current.visible = p > 0.02
+      const sizeScale = THREE.MathUtils.clamp(p, 0, 1.15)
       flameRef.current.scale.set(
-        1 - flicker * 0.3,
-        1 + flicker * 1.5,
-        1 - flicker * 0.3,
+        (1 - flicker * 0.3) * sizeScale,
+        (1 + flicker * 1.5) * sizeScale,
+        (1 - flicker * 0.3) * sizeScale,
       )
       flameRef.current.position.x = sway
     }
-    if (haloRef.current) {
-      const baseScale = boosted ? 0.42 : 0.31
-      const s = baseScale + flicker * 0.18
+    if (flameMatRef.current) {
+      flameMatRef.current.emissiveIntensity = 2.4 * p
+    }
+    if (haloRef.current && haloMatRef.current) {
+      haloRef.current.visible = p > 0.02
+      const baseScale = (boosted ? 0.42 : 0.31) * (0.65 + 0.35 * p)
+      const s = baseScale + flicker * 0.15 * p
       haloRef.current.scale.set(s, s, 1)
+      haloMatRef.current.opacity = Math.min(0.95, 0.76 * p)
     }
   })
 
@@ -528,30 +590,30 @@ function AnimatedCandle({
         <meshStandardMaterial color="#1a1410" roughness={0.9} />
       </mesh>
 
-      {lit && (
-        <group position={[0, 0.118, 0]}>
-          {/* Elongated emissive flickering teardrop flame */}
-          <mesh ref={flameRef}>
-            <coneGeometry args={[0.012, 0.042, 10]} />
-            <meshStandardMaterial
-              color="#FFF0C4"
-              emissive="#FFBE6B"
-              emissiveIntensity={boosted ? 3.2 : 2.3}
-              toneMapped={false}
-            />
-          </mesh>
-          {/* Soft warm halo sprite (zero pointLight overhead) */}
-          <sprite ref={haloRef} position={[0, 0.008, 0]} scale={[0.31, 0.31, 1]}>
-            <spriteMaterial
-              map={glowMap}
-              transparent
-              opacity={boosted ? 0.92 : 0.72}
-              blending={THREE.AdditiveBlending}
-              depthWrite={false}
-            />
-          </sprite>
-        </group>
-      )}
+      <group position={[0, 0.118, 0]}>
+        {/* Elongated emissive flickering teardrop flame */}
+        <mesh ref={flameRef}>
+          <coneGeometry args={[0.012, 0.042, 10]} />
+          <meshStandardMaterial
+            ref={flameMatRef}
+            color="#FFF0C4"
+            emissive="#FFBE6B"
+            emissiveIntensity={2.3}
+            toneMapped={false}
+          />
+        </mesh>
+        {/* Soft warm halo sprite (zero pointLight overhead) */}
+        <sprite ref={haloRef} position={[0, 0.008, 0]} scale={[0.31, 0.31, 1]}>
+          <spriteMaterial
+            ref={haloMatRef}
+            map={glowMap}
+            transparent
+            opacity={0.72}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+          />
+        </sprite>
+      </group>
     </group>
   )
 }
@@ -614,7 +676,7 @@ function getStatusColor(status: TableVisualStatus): string {
     case 'available':
       return PALETTE.tableAvailable
     case 'occupied':
-    case 'ineligible':
+    case 'incompatible':
       return PALETTE.tableOccupied
   }
 }
@@ -627,6 +689,8 @@ export interface TableUnitProps {
   isBookable: boolean
   isOccupied: boolean
   partySize: PartySize
+  ambienceMode: AmbienceMode
+  filterChangeTick: number
   isSeatView: boolean
   walnutMap: THREE.CanvasTexture
   travertineMarbleMap: THREE.CanvasTexture
@@ -643,6 +707,8 @@ export function TableUnit({
   isBookable,
   isOccupied,
   partySize,
+  ambienceMode,
+  filterChangeTick,
   isSeatView,
   walnutMap,
   travertineMarbleMap,
@@ -653,8 +719,18 @@ export function TableUnit({
   const [hovered, setHovered] = useState(false)
   const floorRingMatRef = useRef<THREE.MeshBasicMaterial>(null)
   const floorRingMat2Ref = useRef<THREE.MeshBasicMaterial>(null)
+  const ringOpacityRef = useRef(0.3)
+  const pulseRef = useRef(0)
 
   useCursor(hovered && isBookable && !isSeatView)
+
+  // Trigger subtle one-shot golden glow pulse on available tables when filters change
+  useEffect(() => {
+    if (filterChangeTick === 0) return
+    if (status === 'available' && inActiveZone) {
+      pulseRef.current = 1
+    }
+  }, [filterChangeTick, status, inActiveZone])
 
   const seats = useMemo(() => getTableSeats(table), [table])
   const rectDims = useMemo(
@@ -711,39 +787,60 @@ export function TableUnit({
 
   const baseY = table.zone === 'vault' ? HALL_DIMENSIONS.vaultElevation : 0
   const statusColor = getStatusColor(status)
-  const isMuted = status === 'occupied' || status === 'ineligible'
+  const isMuted = status === 'occupied' || status === 'incompatible'
   const candleLit = status === 'available' || status === 'selected'
   const isVaultMarble = table.zone === 'vault'
 
-  // Breathing animation on the selected table's floor status ring(s)
-  useFrame(({ clock }) => {
+  // Smoothly damped floor ring opacity with filter-change pulse and selected breathing
+  useFrame(({ clock }, delta) => {
+    const dt = Math.min(delta, 0.1)
+
+    if (pulseRef.current > 0.005) {
+      pulseRef.current = THREE.MathUtils.damp(pulseRef.current, 0, 2.8, dt)
+    } else {
+      pulseRef.current = 0
+    }
+
     let targetOpacity: number
     if (status === 'selected') {
       targetOpacity = 0.78 + Math.sin(clock.getElapsedTime() * 2.8) * 0.16
-    } else if (!inActiveZone) {
-      targetOpacity = 0.1
     } else if (status === 'available') {
-      targetOpacity = hovered ? 0.86 : 0.28
+      if (inActiveZone) {
+        const base = hovered ? 0.88 : 0.32
+        targetOpacity = Math.min(0.92, base + pulseRef.current * 0.46)
+      } else {
+        targetOpacity = hovered ? 0.52 : 0.12
+      }
     } else {
-      targetOpacity = 0.15
+      // Occupied or incompatible: barely visible quiet outline
+      targetOpacity = 0.06
     }
+
+    ringOpacityRef.current = THREE.MathUtils.damp(
+      ringOpacityRef.current,
+      targetOpacity,
+      5.5,
+      dt,
+    )
+
     if (floorRingMatRef.current) {
-      floorRingMatRef.current.opacity = targetOpacity
+      floorRingMatRef.current.opacity = ringOpacityRef.current
     }
     if (floorRingMat2Ref.current) {
-      floorRingMat2Ref.current.opacity = targetOpacity
+      floorRingMat2Ref.current.opacity = ringOpacityRef.current
     }
   })
 
-  const badgeText = isOccupied
-    ? 'RESERVED'
-    : !isTableEligibleForParty(table, partySize)
-      ? partySize > table.capacity
-        ? `MAX ${table.capacity} SEATS`
-        : `MIN ${table.minGuests} GUESTS`
-      : status === 'selected'
-        ? 'SELECTED'
-        : 'AVAILABLE'
+  const badgeText =
+    status === 'selected'
+      ? 'SELECTED'
+      : status === 'available'
+        ? 'AVAILABLE'
+        : isOccupied
+          ? 'RESERVED'
+          : partySize > table.capacity
+            ? `MAX ${table.capacity} SEATS`
+            : `FITS ${table.minGuests}–${table.capacity} GUESTS`
 
   const tooltipY = table.shape === 'counter' ? 1.72 : 1.56
 
@@ -840,9 +937,13 @@ export function TableUnit({
             position={[0, 1.022, -0.14]}
             lit={candleLit}
             boosted={status === 'selected' || (hovered && isBookable)}
+            ambienceMode={ambienceMode}
             phaseOffset={tableIndex * 1.7 + 0.5}
             glowMap={candleGlowMap}
           />
+          {isOccupied && (
+            <ReservedTent position={[0, 1.022, 0.1]} rotationY={0} />
+          )}
           {/* Paired tall fine-dining bar stools with brass footrest */}
           {seats.map((seat, idx) => (
             <BarStool key={idx} position={seat.chairPos} muted={isMuted} />
@@ -889,19 +990,17 @@ export function TableUnit({
             </group>
           ))}
 
-          {/* Centerpiece candle or subtle brass Reserved tent */}
+          {/* Centerpiece candle & sleek triangular Reserved tent on occupied tables */}
           <AnimatedCandle
             position={[0, 0.77, 0]}
             lit={candleLit}
             boosted={status === 'selected' || (hovered && isBookable)}
+            ambienceMode={ambienceMode}
             phaseOffset={tableIndex * 2.1}
             glowMap={candleGlowMap}
           />
           {isOccupied && (
-            <mesh position={[0.12, 0.79, 0.05]} rotation={[0, 0.4, 0]}>
-              <boxGeometry args={[0.08, 0.042, 0.035]} />
-              <meshStandardMaterial color={PALETTE.brass} metalness={0.82} roughness={0.32} />
-            </mesh>
+            <ReservedTent position={[0.14, 0.77, 0.06]} rotationY={0.45} />
           )}
         </group>
       ) : (
@@ -959,6 +1058,7 @@ export function TableUnit({
                 position={[0, 0.774, -0.45]}
                 lit={candleLit}
                 boosted={status === 'selected' || (hovered && isBookable)}
+                ambienceMode={ambienceMode}
                 phaseOffset={tableIndex * 1.9 + 0.3}
                 glowMap={candleGlowMap}
               />
@@ -966,6 +1066,7 @@ export function TableUnit({
                 position={[0, 0.774, 0.45]}
                 lit={candleLit}
                 boosted={status === 'selected' || (hovered && isBookable)}
+                ambienceMode={ambienceMode}
                 phaseOffset={tableIndex * 1.9 + 2.4}
                 glowMap={candleGlowMap}
               />
@@ -975,16 +1076,14 @@ export function TableUnit({
               position={[0, 0.774, 0]}
               lit={candleLit}
               boosted={status === 'selected' || (hovered && isBookable)}
+              ambienceMode={ambienceMode}
               phaseOffset={tableIndex * 2.3}
               glowMap={candleGlowMap}
             />
           )}
 
           {isOccupied && (
-            <mesh position={[0.14, 0.794, 0.08]} rotation={[0, -0.35, 0]}>
-              <boxGeometry args={[0.085, 0.042, 0.036]} />
-              <meshStandardMaterial color={PALETTE.brass} metalness={0.82} roughness={0.32} />
-            </mesh>
+            <ReservedTent position={[0.16, 0.774, 0.08]} rotationY={-0.38} />
           )}
         </group>
       )}
@@ -1038,11 +1137,15 @@ export function TableUnit({
  */
 export function TablesLayer() {
   const {
+    date,
     timeSlot,
     partySize,
     activeZone,
     selectedTableId,
     hoveredTableId,
+    ambienceMode,
+    filterChangeTick,
+    userReservations,
     isSeatView,
     selectTable,
     setHoveredTableId,
@@ -1110,19 +1213,18 @@ export function TablesLayer() {
 
       {TABLES.map((table, idx) => {
         const inActiveZone = activeZone === 'all' || table.zone === activeZone
-        const bookable = isTableBookable(table, timeSlot, partySize)
-        const isOccupied = table.availability[timeSlot] === 'occupied'
+        const availabilityStatus = getTableStatus(
+          table,
+          date,
+          timeSlot,
+          partySize,
+          userReservations,
+        )
+        const bookable = availabilityStatus === 'available'
+        const isOccupied = availabilityStatus === 'occupied'
 
-        let status: TableVisualStatus
-        if (selectedTableId === table.id) {
-          status = 'selected'
-        } else if (isOccupied) {
-          status = 'occupied'
-        } else if (bookable) {
-          status = 'available'
-        } else {
-          status = 'ineligible'
-        }
+        const status: TableVisualStatus =
+          selectedTableId === table.id ? 'selected' : availabilityStatus
 
         return (
           <TableUnit
@@ -1134,6 +1236,8 @@ export function TablesLayer() {
             isBookable={bookable}
             isOccupied={isOccupied}
             partySize={partySize}
+            ambienceMode={ambienceMode}
+            filterChangeTick={filterChangeTick}
             isSeatView={isSeatView}
             walnutMap={walnutMap}
             travertineMarbleMap={travertineMarbleMap}

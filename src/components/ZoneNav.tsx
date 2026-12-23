@@ -1,40 +1,111 @@
-import { isTableBookable, TABLES, ZONES } from '../data/tables.ts'
+import { ArrowRight } from 'lucide-react'
+import { ZONES } from '../data/tables.ts'
 import { useBookingStore } from '../store/useBookingStore.ts'
+import {
+  getSmartSuggestion,
+  getZoneAvailableCounts,
+} from '../utils/availability.ts'
 
 export function ZoneNav() {
-  const { activeZone, timeSlot, partySize, isSeatView, setActiveZone } =
-    useBookingStore()
+  const {
+    date,
+    activeZone,
+    timeSlot,
+    partySize,
+    userReservations,
+    isSeatView,
+    setActiveZone,
+    setTimeSlot,
+  } = useBookingStore()
 
   // Keep bottom viewport completely unobstructed during Seat POV mode
   if (isSeatView) return null
 
-  const matchingTables = TABLES.filter(
-    (table) => activeZone === 'all' || table.zone === activeZone,
+  const zoneCounts = getZoneAvailableCounts(
+    date,
+    timeSlot,
+    partySize,
+    userReservations,
   )
-  const availableCount = matchingTables.filter((table) =>
-    isTableBookable(table, timeSlot, partySize),
-  ).length
+  const availableCount = zoneCounts[activeZone]
+  const suggestion =
+    availableCount === 0
+      ? getSmartSuggestion(
+          activeZone,
+          date,
+          timeSlot,
+          partySize,
+          userReservations,
+        )
+      : null
 
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex flex-col items-center gap-2.5 px-4 pb-5 sm:px-7 sm:pb-6">
-      <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-2 rounded-full border border-[#C8A26A]/20 bg-[#14110F]/82 px-2.5 py-2 shadow-[0_14px_44px_rgba(0,0,0,0.65)] backdrop-blur-md sm:gap-3 sm:px-3.5">
-        {/* Zone Pills */}
-        <nav aria-label="Dining zones" className="flex flex-wrap items-center justify-center gap-1">
+      {/* Smart 1-click empty-state suggestion pill */}
+      {suggestion && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-auto flex flex-wrap items-center justify-center gap-2.5 rounded-full border border-[#C8A26A]/40 bg-[#181310]/90 px-4 py-1.5 shadow-[0_12px_36px_rgba(0,0,0,0.68)] backdrop-blur-md"
+        >
+          <span className="font-mono text-[10px] tracking-[0.14em] text-[#D8CEC2]">
+            {suggestion.message}
+          </span>
+          <span className="h-3 w-px bg-[#C8A26A]/30" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() => {
+              if (suggestion.kind === 'zone') {
+                setActiveZone(suggestion.targetZone)
+              } else {
+                setTimeSlot(suggestion.targetSlot)
+              }
+            }}
+            className="flex min-h-7 cursor-pointer items-center gap-1.5 rounded-full bg-[#C8A26A]/20 px-3 font-mono text-[10px] font-medium tracking-[0.14em] text-[#FFF1D6] ring-1 ring-[#C8A26A]/55 transition-colors hover:bg-[#C8A26A] hover:text-[#0E0C0B]"
+          >
+            <span>{suggestion.cta}</span>
+            <ArrowRight className="h-3 w-3" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-2 rounded-full border border-[#C8A26A]/20 bg-[#14110F]/84 px-2.5 py-2 shadow-[0_14px_44px_rgba(0,0,0,0.65)] backdrop-blur-md sm:gap-3 sm:px-3.5">
+        {/* Zone Pills with Live Per-Zone Available Count */}
+        <nav
+          aria-label="Dining zones"
+          className="flex flex-wrap items-center justify-center gap-1"
+        >
           {ZONES.map((zone) => {
             const isActive = activeZone === zone.id
+            const count = zoneCounts[zone.id]
+            const isEmpty = count === 0
+
             return (
               <button
                 key={zone.id}
                 type="button"
                 aria-pressed={isActive}
                 onClick={() => setActiveZone(zone.id)}
-                className={`min-h-8 cursor-pointer rounded-full px-3.5 font-sans text-[11px] font-medium tracking-[0.15em] transition-all ${
+                className={`flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 font-sans text-[11px] font-medium tracking-[0.15em] transition-all ${
                   isActive
                     ? 'bg-[#C8A26A] text-[#0E0C0B] shadow-[0_0_20px_rgba(200,162,106,0.35)]'
-                    : 'text-[#C9BEB0] hover:bg-[#2A2420] hover:text-[#F4EFEA]'
+                    : isEmpty
+                      ? 'text-[#C9BEB0]/45 hover:bg-[#2A2420]/60 hover:text-[#C9BEB0]/75'
+                      : 'text-[#C9BEB0] hover:bg-[#2A2420] hover:text-[#F4EFEA]'
                 }`}
               >
-                {zone.label}
+                <span>{zone.label}</span>
+                <span
+                  className={`font-mono text-[10px] tracking-normal ${
+                    isActive
+                      ? 'text-[#0E0C0B]/75'
+                      : isEmpty
+                        ? 'text-[#C9BEB0]/35'
+                        : 'text-[#C8A26A]/85'
+                  }`}
+                >
+                  {count}
+                </span>
               </button>
             )
           })}

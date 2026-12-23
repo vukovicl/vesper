@@ -1,13 +1,13 @@
-import { useThree } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { HALL_DIMENSIONS, PALETTE, TABLES } from '../data/tables.ts'
 import type { AmbienceMode } from '../types/reservation.ts'
 import {
+  createCandleGlowTexture,
   createDarkMarbleTextures,
   createHerringboneTextures,
   createTravertineTextures,
-  createWindowSkyTexture,
 } from './textures.ts'
 
 interface ArchitectureProps {
@@ -309,11 +309,229 @@ function VaultBrassScreen() {
   )
 }
 
+const SKY_VERTEX_SHADER = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`
+
+const SKY_FRAGMENT_SHADER = /* glsl */ `
+  uniform float uBlend;
+  uniform float uTime;
+  varying vec2 vUv;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  void main() {
+    float y = clamp(vUv.y, 0.0, 1.0);
+
+    // Golden Hour sky gradient: #FF8C42 -> #D97852 -> #2A2238
+    vec3 ghBottom = vec3(1.000, 0.549, 0.259);
+    vec3 ghMid    = vec3(0.851, 0.471, 0.322);
+    vec3 ghTop    = vec3(0.165, 0.133, 0.220);
+    vec3 goldenSky = mix(ghBottom, ghMid, smoothstep(0.05, 0.46, y));
+    goldenSky = mix(goldenSky, ghTop, smoothstep(0.42, 0.96, y));
+
+    // Low radiant sun bloom in golden haze
+    float sunDist = length((vUv - vec2(0.52, 0.24)) * vec2(1.4, 1.0));
+    float sunBloom = exp(-sunDist * 3.1) * 0.52;
+    goldenSky += vec3(1.0, 0.80, 0.50) * sunBloom;
+
+    // Candlelight nocturnal panorama: #16121A -> #09080D
+    vec3 nightBottom = vec3(0.086, 0.071, 0.102);
+    vec3 nightTop    = vec3(0.035, 0.031, 0.051);
+    vec3 nightSky = mix(nightBottom, nightTop, smoothstep(0.0, 0.88, y));
+    // Subtle distant warm city skyglow along horizon
+    nightSky += vec3(0.24, 0.13, 0.07) * exp(-y * 5.5) * 0.45;
+
+    // Procedural distant city roofline silhouettes
+    float colIdx = floor(vUv.x * 26.0);
+    float bHeight = 0.09 + hash21(vec2(colIdx, 3.7)) * 0.17;
+    float colIdx2 = floor(vUv.x * 42.0 + 11.0);
+    float bHeight2 = 0.06 + hash21(vec2(colIdx2, 9.1)) * 0.12;
+    float skyline = max(bHeight, bHeight2);
+    float inBuilding = 1.0 - smoothstep(skyline - 0.004, skyline + 0.004, y);
+
+    // Golden-hour silhouette bathed in warm sunset mist
+    vec3 goldenBuilding = mix(vec3(0.22, 0.13, 0.11), ghBottom * 0.65, smoothstep(0.0, 0.26, y));
+    vec3 goldenFinal = mix(goldenSky, goldenBuilding, inBuilding * 0.78);
+
+    // Night skyline with warm distant window lights
+    vec3 nightBuilding = vec3(0.032, 0.026, 0.036);
+    vec2 winGrid = vec2(vUv.x * 130.0, y * 110.0);
+    vec2 winCell = floor(winGrid);
+    vec2 winUv = fract(winGrid);
+    float winChance = hash21(winCell + vec2(17.0, 31.0));
+    float winMask = step(0.84, winChance)
+      * step(0.28, winUv.x) * step(winUv.x, 0.72)
+      * step(0.32, winUv.y) * step(winUv.y, 0.68)
+      * inBuilding * smoothstep(0.02, 0.05, y);
+    float twinkle = 0.78 + 0.22 * sin(uTime * 1.4 + winChance * 40.0);
+    vec3 nightFinal = mix(nightSky, nightBuilding, inBuilding * 0.94);
+    nightFinal += vec3(1.0, 0.72, 0.36) * winMask * twinkle * 0.85;
+
+    // Subtle distant bokeh lights near horizon
+    vec2 bokehGrid = vec2(vUv.x * 36.0, y * 28.0);
+    vec2 bCell = floor(bokehGrid);
+    vec2 bLocal = fract(bokehGrid) - 0.5;
+    float bRand = hash21(bCell + 5.2);
+    float bGlow = smoothstep(0.32, 0.0, length(bLocal)) * step(0.87, bRand) * smoothstep(0.18, 0.04, y);
+    nightFinal += vec3(1.0, 0.68, 0.32) * bGlow * 0.55;
+
+    vec3 color = mix(nightFinal, goldenFinal, clamp(uBlend, 0.0, 1.0));
+    gl_FragColor = vec4(color, 1.0);
+  }
+`
+
+/**
+ * Smooth GPU shader sky & city silhouette backdrop behind the 3 arched windows.
+ * Transitions seamlessly (~1.2s damped blend) between Golden Hour sunset and Candlelight night.
+ */
+function WindowSkyBackdrop({ ambienceMode }: { ambienceMode: AmbienceMode }) {
+  const materialRef = useRef<THREE.ShaderMaterial>(null)
+  const blendRef = useRef(ambienceMode === 'golden-hour' ? 1 : 0)
+
+  const uniforms = useMemo(
+    () => ({
+      uBlend: { value: 0 },
+      uTime: { value: 0 },
+    }),
+    [],
+  )
+
+  useFrame((state, delta) => {
+    const mat = materialRef.current
+    if (!mat) return
+    const target = ambienceMode === 'golden-hour' ? 1 : 0
+    blendRef.current = THREE.MathUtils.damp(
+      blendRef.current,
+      target,
+      2.6,
+      Math.min(delta, 0.1),
+    )
+    mat.uniforms.uBlend.value = blendRef.current
+    mat.uniforms.uTime.value = state.clock.getElapsedTime()
+  })
+
+  return (
+    <mesh position={[-8.68, 2.55, 0.7]} rotation={[0, Math.PI / 2, 0]}>
+      <planeGeometry args={[9.8, 4.6]} />
+      <shaderMaterial
+        ref={materialRef}
+        vertexShader={SKY_VERTEX_SHADER}
+        fragmentShader={SKY_FRAGMENT_SHADER}
+        uniforms={uniforms}
+        toneMapped={false}
+      />
+    </mesh>
+  )
+}
+
+/**
+ * Subtle ~90 floating dust motes suspended in the sunbeams beside the 3 arched windows.
+ * Warm & gently visible during Golden Hour; almost imperceptible during Candlelight.
+ */
+function SunbeamDustMotes({ ambienceMode }: { ambienceMode: AmbienceMode }) {
+  const pointsRef = useRef<THREE.Points>(null)
+  const matRef = useRef<THREE.PointsMaterial>(null)
+  const glowMap = useMemo(() => createCandleGlowTexture(), [])
+
+  const { basePositions, phases, count } = useMemo(() => {
+    const total = 90
+    const positions = new Float32Array(total * 3)
+    const phaseArr = new Float32Array(total)
+    let seed = 42071
+    const nextRand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0
+      return seed / 4294967296
+    }
+
+    for (let i = 0; i < total; i++) {
+      // Cluster within the 3 arched window sunbeam corridors (x: -7.6..-2.2, y: 0.65..3.9)
+      const archIdx = i % 3
+      const archZ = ARCH_Z_CENTERS[archIdx]
+      const spreadX = nextRand() * 5.2
+      positions[i * 3] = -7.55 + spreadX
+      positions[i * 3 + 1] = 0.65 + nextRand() * 3.15 - spreadX * 0.14
+      positions[i * 3 + 2] = archZ + (nextRand() - 0.5) * 2.2 + spreadX * 0.12
+      phaseArr[i] = nextRand() * Math.PI * 2
+    }
+    return { basePositions: positions, phases: phaseArr, count: total }
+  }, [])
+
+  const geometry = useMemo(() => {
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(new Float32Array(basePositions), 3),
+    )
+    return geo
+  }, [basePositions])
+
+  useEffect(() => {
+    return () => {
+      geometry.dispose()
+      glowMap.dispose()
+    }
+  }, [geometry, glowMap])
+
+  useFrame((state, delta) => {
+    const dt = Math.min(delta, 0.1)
+    if (matRef.current) {
+      const targetOpacity = ambienceMode === 'golden-hour' ? 0.34 : 0.035
+      matRef.current.opacity = THREE.MathUtils.damp(
+        matRef.current.opacity,
+        targetOpacity,
+        2.6,
+        dt,
+      )
+    }
+
+    if (pointsRef.current) {
+      const posAttr = pointsRef.current.geometry.attributes
+        .position as THREE.BufferAttribute
+      const arr = posAttr.array as Float32Array
+      const t = state.clock.getElapsedTime()
+      for (let i = 0; i < count; i++) {
+        const p = phases[i]
+        const i3 = i * 3
+        arr[i3] = basePositions[i3] + Math.sin(t * 0.28 + p) * 0.14
+        arr[i3 + 1] = basePositions[i3 + 1] + Math.sin(t * 0.22 + p * 1.3) * 0.12
+        arr[i3 + 2] = basePositions[i3 + 2] + Math.cos(t * 0.24 + p * 0.9) * 0.12
+      }
+      posAttr.needsUpdate = true
+    }
+  })
+
+  return (
+    <points ref={pointsRef} geometry={geometry} frustumCulled={false}>
+      <pointsMaterial
+        ref={matRef}
+        map={glowMap}
+        color="#ffd294"
+        size={0.14}
+        sizeAttenuation
+        transparent
+        opacity={ambienceMode === 'golden-hour' ? 0.34 : 0.035}
+        blending={THREE.AdditiveBlending}
+        depthWrite={false}
+      />
+    </points>
+  )
+}
+
 /**
  * Suspended architectural lighting without a solid ceiling, keeping top-down sightlines clear.
+ * Smoothly damps brass pendant & counter bar emissive glow during ambience transitions.
  */
 function SuspendedLighting({ ambienceMode }: { ambienceMode: AmbienceMode }) {
-  const glowIntensity = ambienceMode === 'candlelight' ? 2.45 : 1.65
+  const emissiveMatRef = useRef<THREE.MeshStandardMaterial>(null)
 
   const pendantPositions = useMemo(() => {
     const list: Array<{ key: string; x: number; z: number; dropY: number }> = []
@@ -342,6 +560,35 @@ function SuspendedLighting({ ambienceMode }: { ambienceMode: AmbienceMode }) {
     }
     return list
   }, [])
+
+  const sharedPendantEmissive = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#fff0d4',
+        emissive: new THREE.Color(PALETTE.candlelight),
+        emissiveIntensity: 2.55,
+        toneMapped: false,
+      }),
+    [],
+  )
+
+  useEffect(() => {
+    emissiveMatRef.current = sharedPendantEmissive
+    return () => {
+      sharedPendantEmissive.dispose()
+    }
+  }, [sharedPendantEmissive])
+
+  useFrame((_, delta) => {
+    if (!emissiveMatRef.current) return
+    const target = ambienceMode === 'candlelight' ? 2.55 : 1.15
+    emissiveMatRef.current.emissiveIntensity = THREE.MathUtils.damp(
+      emissiveMatRef.current.emissiveIntensity,
+      target,
+      2.6,
+      Math.min(delta, 0.1),
+    )
+  })
 
   const railHeight = 5.05
 
@@ -375,14 +622,8 @@ function SuspendedLighting({ ambienceMode }: { ambienceMode: AmbienceMode }) {
           <boxGeometry args={[5.2, 0.065, 0.095]} />
           <meshStandardMaterial color={PALETTE.brass} metalness={0.88} roughness={0.24} />
         </mesh>
-        <mesh position={[0, -0.036, 0]}>
+        <mesh position={[0, -0.036, 0]} material={sharedPendantEmissive}>
           <boxGeometry args={[5.05, 0.016, 0.06]} />
-          <meshStandardMaterial
-            color="#ffe6c0"
-            emissive={PALETTE.candlelight}
-            emissiveIntensity={glowIntensity}
-            toneMapped={false}
-          />
         </mesh>
       </group>
 
@@ -407,14 +648,8 @@ function SuspendedLighting({ ambienceMode }: { ambienceMode: AmbienceMode }) {
                 roughness={0.25}
               />
             </mesh>
-            <mesh position={[0, -0.015, 0]}>
+            <mesh position={[0, -0.015, 0]} material={sharedPendantEmissive}>
               <sphereGeometry args={[0.078, 16, 16]} />
-              <meshStandardMaterial
-                color="#fff0d4"
-                emissive={PALETTE.candlelight}
-                emissiveIntensity={glowIntensity}
-                toneMapped={false}
-              />
             </mesh>
           </group>
         )
@@ -438,11 +673,8 @@ export function Architecture({ ambienceMode }: ArchitectureProps) {
     () => createDarkMarbleTextures(maxAnisotropy),
     [maxAnisotropy],
   )
-  const skyTexture = useMemo(
-    () => createWindowSkyTexture(ambienceMode),
-    [ambienceMode],
-  )
   const archedWallGeo = useMemo(() => createArchedWallGeometry(), [])
+  const coveMatRef = useRef<THREE.MeshStandardMaterial>(null)
 
   useEffect(() => {
     return () => {
@@ -453,11 +685,17 @@ export function Architecture({ ambienceMode }: ArchitectureProps) {
     }
   }, [woodTextures, stoneTextures, marbleTextures, archedWallGeo])
 
-  useEffect(() => {
-    return () => {
-      skyTexture.dispose()
+  useFrame((_, delta) => {
+    if (coveMatRef.current) {
+      const target = ambienceMode === 'candlelight' ? 2.15 : 1.05
+      coveMatRef.current.emissiveIntensity = THREE.MathUtils.damp(
+        coveMatRef.current.emissiveIntensity,
+        target,
+        2.6,
+        Math.min(delta, 0.1),
+      )
     }
-  }, [skyTexture])
+  })
 
   return (
     <group name="vesper-architecture">
@@ -561,9 +799,10 @@ export function Architecture({ ambienceMode }: ArchitectureProps) {
       <mesh position={[0, 5.02, -5.97]}>
         <boxGeometry args={[15.4, 0.032, 0.032]} />
         <meshStandardMaterial
+          ref={coveMatRef}
           color="#ffe0ad"
           emissive={PALETTE.candlelight}
-          emissiveIntensity={ambienceMode === 'candlelight' ? 2.0 : 1.25}
+          emissiveIntensity={2.15}
           toneMapped={false}
         />
       </mesh>
@@ -628,11 +867,11 @@ export function Architecture({ ambienceMode }: ArchitectureProps) {
         </group>
       ))}
 
-      {/* Illuminated evening sky / dusk backdrop tucked cleanly behind the 3 arched windows */}
-      <mesh position={[-8.68, 2.55, 0.7]} rotation={[0, Math.PI / 2, 0]}>
-        <planeGeometry args={[9.8, 4.6]} />
-        <meshBasicMaterial map={skyTexture} toneMapped={false} />
-      </mesh>
+      {/* Shader-driven evening sky & city skyline behind the 3 arched windows */}
+      <WindowSkyBackdrop ambienceMode={ambienceMode} />
+
+      {/* Subtle golden sunbeam dust motes drifting beside the arched windows */}
+      <SunbeamDustMotes ambienceMode={ambienceMode} />
 
       {/* Front (z = +6) and Right (x = +8) low cutaway perimeter curbs */}
       <group>

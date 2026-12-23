@@ -14,9 +14,25 @@ export type CameraMode = 'overview' | 'table-focus' | 'pov'
 
 export type TableAvailability = 'available' | 'occupied'
 
-export type TableVisualStatus = 'available' | 'selected' | 'occupied' | 'ineligible'
+export type TableAvailabilityStatus = 'available' | 'occupied' | 'incompatible'
+
+export type TableVisualStatus =
+  | 'available'
+  | 'selected'
+  | 'occupied'
+  | 'incompatible'
 
 export type Vec3 = [number, number, number]
+
+export interface UserReservation {
+  id: string
+  tableId: string
+  date: string
+  timeSlot: TimeSlot
+  partySize: PartySize
+  guestName?: string
+  createdAt: string
+}
 
 export interface RestaurantTable {
   id: string
