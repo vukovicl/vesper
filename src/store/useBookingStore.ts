@@ -14,8 +14,11 @@ export interface BookingState {
   partySize: PartySize
   activeZone: ZoneFilter
   selectedTableId: string | null
+  hoveredTableId: string | null
   ambienceMode: AmbienceMode
   cameraMode: CameraMode
+  /** Convenience flag synced with cameraMode === 'pov' */
+  isSeatView: boolean
   /** Monotonic counter incremented when a programmatic camera transition is requested */
   cameraRequestId: number
 }
@@ -26,9 +29,13 @@ export interface BookingActions {
   setPartySize: (partySize: PartySize) => void
   setActiveZone: (zone: ZoneFilter) => void
   selectTable: (tableId: string | null) => void
+  setHoveredTableId: (tableId: string | null) => void
   setAmbienceMode: (mode: AmbienceMode) => void
   toggleAmbienceMode: () => void
   setCameraMode: (mode: CameraMode) => void
+  enterSeatView: () => void
+  exitSeatView: () => void
+  backToFloorPlan: () => void
   resetView: () => void
 }
 
@@ -48,8 +55,10 @@ let state: BookingState = {
   partySize: 2,
   activeZone: 'all',
   selectedTableId: null,
+  hoveredTableId: null,
   ambienceMode: 'candlelight',
   cameraMode: 'overview',
+  isSeatView: false,
   cameraRequestId: 0,
 }
 
@@ -62,7 +71,12 @@ function emitChange(): void {
 }
 
 function updateState(partial: Partial<BookingState>): void {
-  state = { ...state, ...partial }
+  const nextCameraMode = partial.cameraMode ?? state.cameraMode
+  state = {
+    ...state,
+    ...partial,
+    isSeatView: nextCameraMode === 'pov',
+  }
   emitChange()
 }
 
@@ -90,10 +104,14 @@ export const bookingActions: BookingActions = {
       timeSlot,
       state.partySize,
     )
+    const droppedSelection = state.selectedTableId !== null && !validSelected
     updateState({
       timeSlot,
       selectedTableId: validSelected,
       cameraMode: validSelected ? state.cameraMode : 'overview',
+      cameraRequestId: droppedSelection
+        ? state.cameraRequestId + 1
+        : state.cameraRequestId,
     })
   },
 
@@ -103,33 +121,40 @@ export const bookingActions: BookingActions = {
       state.timeSlot,
       partySize,
     )
+    const droppedSelection = state.selectedTableId !== null && !validSelected
     updateState({
       partySize,
       selectedTableId: validSelected,
       cameraMode: validSelected ? state.cameraMode : 'overview',
+      cameraRequestId: droppedSelection
+        ? state.cameraRequestId + 1
+        : state.cameraRequestId,
     })
   },
 
   setActiveZone(activeZone) {
-    const selectedTable = state.selectedTableId
-      ? TABLES.find((t) => t.id === state.selectedTableId)
-      : null
-    const keepSelection =
-      selectedTable && (activeZone === 'all' || selectedTable.zone === activeZone)
     updateState({
       activeZone,
-      selectedTableId: keepSelection ? state.selectedTableId : null,
+      selectedTableId: null,
+      hoveredTableId: null,
       cameraMode: 'overview',
       cameraRequestId: state.cameraRequestId + 1,
     })
   },
 
   selectTable(tableId) {
-    if (tableId === null || tableId === state.selectedTableId) {
+    if (tableId === null) {
+      if (state.selectedTableId === null && state.cameraMode === 'overview') {
+        return
+      }
       updateState({
         selectedTableId: null,
         cameraMode: 'overview',
+        cameraRequestId: state.cameraRequestId + 1,
       })
+      return
+    }
+    if (tableId === state.selectedTableId && state.cameraMode === 'table-focus') {
       return
     }
     const table = TABLES.find((t) => t.id === tableId)
@@ -138,9 +163,15 @@ export const bookingActions: BookingActions = {
     }
     updateState({
       selectedTableId: tableId,
+      hoveredTableId: null,
       cameraMode: 'table-focus',
       cameraRequestId: state.cameraRequestId + 1,
     })
+  },
+
+  setHoveredTableId(hoveredTableId) {
+    if (state.hoveredTableId === hoveredTableId) return
+    updateState({ hoveredTableId })
   },
 
   setAmbienceMode(ambienceMode) {
@@ -161,10 +192,43 @@ export const bookingActions: BookingActions = {
     })
   },
 
+  enterSeatView() {
+    if (!state.selectedTableId) return
+    updateState({
+      cameraMode: 'pov',
+      hoveredTableId: null,
+      cameraRequestId: state.cameraRequestId + 1,
+    })
+  },
+
+  exitSeatView() {
+    if (!state.selectedTableId) {
+      updateState({
+        cameraMode: 'overview',
+        cameraRequestId: state.cameraRequestId + 1,
+      })
+      return
+    }
+    updateState({
+      cameraMode: 'table-focus',
+      cameraRequestId: state.cameraRequestId + 1,
+    })
+  },
+
+  backToFloorPlan() {
+    updateState({
+      selectedTableId: null,
+      hoveredTableId: null,
+      cameraMode: 'overview',
+      cameraRequestId: state.cameraRequestId + 1,
+    })
+  },
+
   resetView() {
     updateState({
       activeZone: 'all',
       selectedTableId: null,
+      hoveredTableId: null,
       cameraMode: 'overview',
       cameraRequestId: state.cameraRequestId + 1,
     })

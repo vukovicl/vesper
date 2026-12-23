@@ -6,7 +6,7 @@ import { useBookingStore } from '../store/useBookingStore.ts'
 import type { AmbienceMode } from '../types/reservation.ts'
 import { Architecture } from './Architecture.tsx'
 import { CameraRig } from './CameraRig.tsx'
-import { TableSilhouettes } from './TableSilhouettes.tsx'
+import { TablesLayer } from './TableUnit.tsx'
 
 function SceneLighting({ ambienceMode }: { ambienceMode: AmbienceMode }) {
   const keyLightRef = useRef<THREE.DirectionalLight>(null)
@@ -14,17 +14,17 @@ function SceneLighting({ ambienceMode }: { ambienceMode: AmbienceMode }) {
   const hemiLightRef = useRef<THREE.HemisphereLight>(null)
   const windowGlowRef = useRef<THREE.PointLight>(null)
   const hallGlowRef = useRef<THREE.PointLight>(null)
-  const counterGlowRef = useRef<THREE.PointLight>(null)
-  const vaultGlowRef = useRef<THREE.PointLight>(null)
+  const counterWestRef = useRef<THREE.PointLight>(null)
+  const counterEastRef = useRef<THREE.PointLight>(null)
+  const vaultNorthRef = useRef<THREE.PointLight>(null)
+  const vaultSouthRef = useRef<THREE.PointLight>(null)
 
   const targetColors = useMemo(
     () => ({
-      candleKey: new THREE.Color('#ffbe78'),
-      goldenKey: new THREE.Color('#ffcf91'),
-      candleHemiSky: new THREE.Color('#3b2f2d'),
-      goldenHemiSky: new THREE.Color('#7a5743'),
-      candleWindow: new THREE.Color('#ff9640'),
-      goldenWindow: new THREE.Color('#ffbd6b'),
+      candleKey: new THREE.Color('#ffc482'),
+      goldenKey: new THREE.Color('#ffd49a'),
+      candleWindow: new THREE.Color('#ffa24d'),
+      goldenWindow: new THREE.Color('#ffc475'),
     }),
     [],
   )
@@ -33,10 +33,19 @@ function SceneLighting({ ambienceMode }: { ambienceMode: AmbienceMode }) {
     const t = 1 - Math.exp(-3.5 * Math.min(delta, 0.1))
     const isGolden = ambienceMode === 'golden-hour'
 
+    // Warm architectural ambient hemisphere fill (0.55 Candlelight / 0.95 Golden Hour)
+    if (hemiLightRef.current) {
+      hemiLightRef.current.intensity = THREE.MathUtils.lerp(
+        hemiLightRef.current.intensity,
+        isGolden ? 0.95 : 0.55,
+        t,
+      )
+    }
+
     if (keyLightRef.current) {
       keyLightRef.current.intensity = THREE.MathUtils.lerp(
         keyLightRef.current.intensity,
-        isGolden ? 2.85 : 1.15,
+        isGolden ? 2.95 : 1.35,
         t,
       )
       keyLightRef.current.color.lerp(
@@ -48,19 +57,7 @@ function SceneLighting({ ambienceMode }: { ambienceMode: AmbienceMode }) {
     if (fillLightRef.current) {
       fillLightRef.current.intensity = THREE.MathUtils.lerp(
         fillLightRef.current.intensity,
-        isGolden ? 0.95 : 0.6,
-        t,
-      )
-    }
-
-    if (hemiLightRef.current) {
-      hemiLightRef.current.intensity = THREE.MathUtils.lerp(
-        hemiLightRef.current.intensity,
-        isGolden ? 0.85 : 0.42,
-        t,
-      )
-      hemiLightRef.current.color.lerp(
-        isGolden ? targetColors.goldenHemiSky : targetColors.candleHemiSky,
+        isGolden ? 1.15 : 0.78,
         t,
       )
     }
@@ -68,7 +65,7 @@ function SceneLighting({ ambienceMode }: { ambienceMode: AmbienceMode }) {
     if (windowGlowRef.current) {
       windowGlowRef.current.intensity = THREE.MathUtils.lerp(
         windowGlowRef.current.intensity,
-        isGolden ? 18 : 7,
+        isGolden ? 20 : 9.5,
         t,
       )
       windowGlowRef.current.color.lerp(
@@ -80,23 +77,39 @@ function SceneLighting({ ambienceMode }: { ambienceMode: AmbienceMode }) {
     if (hallGlowRef.current) {
       hallGlowRef.current.intensity = THREE.MathUtils.lerp(
         hallGlowRef.current.intensity,
-        isGolden ? 10 : 16,
+        isGolden ? 12 : 17,
         t,
       )
     }
 
-    if (counterGlowRef.current) {
-      counterGlowRef.current.intensity = THREE.MathUtils.lerp(
-        counterGlowRef.current.intensity,
-        isGolden ? 9 : 14,
+    const counterTarget = isGolden ? 11 : 14.5
+    if (counterWestRef.current) {
+      counterWestRef.current.intensity = THREE.MathUtils.lerp(
+        counterWestRef.current.intensity,
+        counterTarget,
+        t,
+      )
+    }
+    if (counterEastRef.current) {
+      counterEastRef.current.intensity = THREE.MathUtils.lerp(
+        counterEastRef.current.intensity,
+        counterTarget,
         t,
       )
     }
 
-    if (vaultGlowRef.current) {
-      vaultGlowRef.current.intensity = THREE.MathUtils.lerp(
-        vaultGlowRef.current.intensity,
-        isGolden ? 9 : 13.5,
+    const vaultTarget = isGolden ? 11.5 : 14.5
+    if (vaultNorthRef.current) {
+      vaultNorthRef.current.intensity = THREE.MathUtils.lerp(
+        vaultNorthRef.current.intensity,
+        vaultTarget,
+        t,
+      )
+    }
+    if (vaultSouthRef.current) {
+      vaultSouthRef.current.intensity = THREE.MathUtils.lerp(
+        vaultSouthRef.current.intensity,
+        vaultTarget,
         t,
       )
     }
@@ -104,76 +117,99 @@ function SceneLighting({ ambienceMode }: { ambienceMode: AmbienceMode }) {
 
   return (
     <>
+      {/* Warm architectural fill preventing pitch-black shadow crush */}
       <hemisphereLight
         ref={hemiLightRef}
-        args={['#3b2f2d', '#14100d', 0.42]}
+        args={['#FFE2BD', '#2E221A', 0.55]}
       />
 
       {/* Primary directional key light raking through the 3 left arched windows */}
       <directionalLight
         ref={keyLightRef}
         position={[-14, 9.5, 4.5]}
-        intensity={1.15}
-        color="#ffbe78"
+        intensity={1.35}
+        color="#ffc482"
         castShadow
-        shadow-mapSize-width={2048}
-        shadow-mapSize-height={2048}
-        shadow-camera-left={-12}
-        shadow-camera-right={12}
+        shadow-mapSize={[2048, 2048]}
+        shadow-camera-left={-11}
+        shadow-camera-right={11}
         shadow-camera-top={11}
         shadow-camera-bottom={-11}
-        shadow-camera-near={2}
-        shadow-camera-far={34}
-        shadow-bias={-0.0004}
+        shadow-camera-near={1}
+        shadow-camera-far={35}
+        shadow-bias={-0.0003}
+        shadow-normalBias={0.035}
       />
 
-      {/* Soft architectural rim & gallery fill from open front-right */}
+      {/* Warm gallery fill from open front-right cutaway */}
       <directionalLight
         ref={fillLightRef}
         position={[11, 12, 10]}
-        intensity={0.6}
-        color="#d4c2ad"
+        intensity={0.78}
+        color="#e2cfb8"
       />
 
-      {/* Localized warm architectural light pools */}
+      {/* Window Alcove warm dusk wash */}
       <pointLight
         ref={windowGlowRef}
-        position={[-6.4, 2.3, 0.7]}
-        intensity={7}
+        position={[-6.4, 2.35, 0.7]}
+        intensity={9.5}
         distance={11}
         decay={2}
-        color="#ff9640"
+        color="#ffa24d"
       />
+
+      {/* Main Dining Hall warm pendant wash */}
       <pointLight
         ref={hallGlowRef}
-        position={[-0.4, 2.9, 1.3]}
-        intensity={16}
-        distance={12}
+        position={[-0.4, 3.0, 1.3]}
+        intensity={17}
+        distance={13}
         decay={2}
         color={PALETTE.candlelight}
       />
+
+      {/* 2 discreet warm wall-wash / counter lights above Chef's Counter & wine niches */}
       <pointLight
-        ref={counterGlowRef}
-        position={[-0.4, 2.4, -4.1]}
-        intensity={14}
+        ref={counterWestRef}
+        position={[-2.2, 2.55, -4.35]}
+        intensity={14.5}
         distance={10}
         decay={2}
-        color="#ffb563"
+        color="#ffc178"
       />
       <pointLight
-        ref={vaultGlowRef}
-        position={[5.2, 2.8, 0.4]}
-        intensity={13.5}
-        distance={11}
+        ref={counterEastRef}
+        position={[1.4, 2.55, -4.35]}
+        intensity={14.5}
+        distance={10}
         decay={2}
-        color="#ffba6b"
+        color="#ffc178"
+      />
+
+      {/* 2 discreet warm architectural lights illuminating Private Vault (V01, V02 & right wine wall) */}
+      <pointLight
+        ref={vaultNorthRef}
+        position={[5.2, 2.75, -1.8]}
+        intensity={14.5}
+        distance={10}
+        decay={2}
+        color="#ffc47d"
+      />
+      <pointLight
+        ref={vaultSouthRef}
+        position={[5.2, 2.75, 2.5]}
+        intensity={14.5}
+        distance={10}
+        decay={2}
+        color="#ffc47d"
       />
     </>
   )
 }
 
 export function RestaurantScene() {
-  const { ambienceMode, selectTable } = useBookingStore()
+  const { ambienceMode, isSeatView, backToFloorPlan } = useBookingStore()
 
   return (
     <div
@@ -182,27 +218,32 @@ export function RestaurantScene() {
       aria-label="Interactive 3D floorplan of VESPER dining room"
     >
       <Canvas
-        shadows
+        shadows="soft"
         dpr={[1, 2]}
         camera={{
           position: DEFAULT_CAMERA.position,
           fov: DEFAULT_CAMERA.fov,
-          near: 0.1,
-          far: 100,
+          near: 0.3,
+          far: 90,
         }}
         gl={{
           antialias: true,
+          powerPreference: 'high-performance',
           toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.08,
+          toneMappingExposure: 1.14,
         }}
-        onPointerMissed={() => selectTable(null)}
+        onPointerMissed={() => {
+          if (!isSeatView) {
+            backToFloorPlan()
+          }
+        }}
       >
         <color attach="background" args={[PALETTE.background]} />
-        <fog attach="fog" args={[PALETTE.background, 25, 48]} />
+        <fog attach="fog" args={[PALETTE.background, 27, 50]} />
 
         <SceneLighting ambienceMode={ambienceMode} />
         <Architecture ambienceMode={ambienceMode} />
-        <TableSilhouettes />
+        <TablesLayer />
         <CameraRig />
       </Canvas>
     </div>

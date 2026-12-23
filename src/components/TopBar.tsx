@@ -3,6 +3,22 @@ import { useId } from 'react'
 import { PARTY_SIZES, TIME_SLOTS } from '../data/tables.ts'
 import { useBookingStore } from '../store/useBookingStore.ts'
 
+function formatDisplayDate(isoDate: string): string {
+  const parts = isoDate.split('-')
+  if (parts.length !== 3) return isoDate
+  const year = Number(parts[0])
+  const month = Number(parts[1]) - 1
+  const day = Number(parts[2])
+  const parsed = new Date(year, month, day)
+  if (Number.isNaN(parsed.getTime())) return isoDate
+  return parsed
+    .toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+    })
+    .toUpperCase()
+}
+
 export function TopBar() {
   const dateInputId = useId()
   const {
@@ -24,7 +40,7 @@ export function TopBar() {
         <button
           type="button"
           onClick={resetView}
-          className="group text-left transition-opacity hover:opacity-90"
+          className="group cursor-pointer text-left transition-opacity hover:opacity-90"
           aria-label="VESPER — Reset dining hall view"
         >
           <h1 className="font-serif text-[26px] font-medium leading-none tracking-[0.28em] text-[#F4EFEA] sm:text-[30px]">
@@ -40,23 +56,26 @@ export function TopBar() {
       <div
         role="group"
         aria-label="Reservation filters"
-        className="pointer-events-auto order-3 mx-auto flex w-full max-w-fit flex-wrap items-center justify-center gap-2 rounded-full border border-[#C8A26A]/20 bg-[#14110F]/78 px-3 py-1.5 shadow-[0_12px_40px_rgba(0,0,0,0.55)] backdrop-blur-md xl:order-2 xl:mx-0 xl:w-auto xl:flex-nowrap xl:gap-3 xl:px-4"
+        className="pointer-events-auto order-3 mx-auto flex w-full max-w-fit flex-wrap items-center justify-center gap-2 rounded-full border border-[#C8A26A]/20 bg-[#14110F]/80 px-3 py-1.5 shadow-[0_12px_40px_rgba(0,0,0,0.55)] backdrop-blur-md xl:order-2 xl:mx-0 xl:w-auto xl:flex-nowrap xl:gap-3 xl:px-4"
       >
-        {/* Date Control */}
-        <div className="flex items-center gap-2 px-1">
+        {/* Date Control (single clean lucide icon + centered formatted label over native picker) */}
+        <div className="relative flex min-h-7 items-center gap-2 rounded-full px-2 transition-colors hover:bg-[#2A2420]/70">
           <label
             htmlFor={dateInputId}
-            className="flex items-center text-[#C8A26A]"
-            aria-label="Reservation date"
+            className="pointer-events-none flex items-center gap-2 text-[#C8A26A]"
           >
-            <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+            <Calendar className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="whitespace-nowrap font-mono text-[11px] tracking-[0.1em] text-[#F4EFEA]">
+              {formatDisplayDate(date)}
+            </span>
           </label>
           <input
             id={dateInputId}
             type="date"
+            aria-label="Reservation date"
             value={date}
             onChange={(e) => setDate(e.target.value)}
-            className="min-h-7 cursor-pointer bg-transparent font-mono text-[11px] tracking-[0.06em] text-[#F4EFEA] outline-none"
+            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
           />
         </div>
 
@@ -136,7 +155,7 @@ export function TopBar() {
       <div
         role="group"
         aria-label="Room lighting ambience"
-        className="pointer-events-auto order-2 flex items-center rounded-full border border-[#C8A26A]/20 bg-[#14110F]/78 p-1 shadow-[0_12px_36px_rgba(0,0,0,0.5)] backdrop-blur-md xl:order-3"
+        className="pointer-events-auto order-2 flex items-center rounded-full border border-[#C8A26A]/20 bg-[#14110F]/80 p-1 shadow-[0_12px_36px_rgba(0,0,0,0.5)] backdrop-blur-md xl:order-3"
       >
         <button
           type="button"

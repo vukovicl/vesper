@@ -2,7 +2,11 @@ import { isTableBookable, TABLES, ZONES } from '../data/tables.ts'
 import { useBookingStore } from '../store/useBookingStore.ts'
 
 export function ZoneNav() {
-  const { activeZone, timeSlot, partySize, setActiveZone } = useBookingStore()
+  const { activeZone, timeSlot, partySize, isSeatView, setActiveZone } =
+    useBookingStore()
+
+  // Keep bottom viewport completely unobstructed during Seat POV mode
+  if (isSeatView) return null
 
   const matchingTables = TABLES.filter(
     (table) => activeZone === 'all' || table.zone === activeZone,
@@ -50,7 +54,7 @@ export function ZoneNav() {
             className={`h-2 w-2 rounded-full ${
               availableCount > 0
                 ? 'bg-[#C8A26A] shadow-[0_0_8px_#FFAE52]'
-                : 'bg-[#4A3F3A]'
+                : 'bg-[#3B322E]'
             }`}
             aria-hidden="true"
           />
@@ -79,7 +83,7 @@ export function ZoneNav() {
         </span>
         <span className="flex items-center gap-1.5">
           <span
-            className="h-2 w-2 rounded-full bg-[#4A3F3A]"
+            className="h-2 w-2 rounded-full bg-[#3B322E]"
             aria-hidden="true"
           />
           OCCUPIED

@@ -15,7 +15,6 @@ function mulberry32(seed: number): () => number {
 export interface ProceduralTextureSet {
   map: THREE.CanvasTexture
   roughnessMap: THREE.CanvasTexture
-  bumpMap?: THREE.CanvasTexture
   dispose: () => void
 }
 
@@ -24,21 +23,29 @@ function configureTexture(
   repeatX: number,
   repeatY: number,
   isColor: boolean,
+  maxAnisotropy = 16,
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas)
   tex.wrapS = THREE.RepeatWrapping
   tex.wrapT = THREE.RepeatWrapping
   tex.repeat.set(repeatX, repeatY)
-  tex.anisotropy = 8
+  tex.generateMipmaps = true
+  tex.minFilter = THREE.LinearMipmapLinearFilter
+  tex.magFilter = THREE.LinearFilter
+  tex.anisotropy = Math.min(Math.max(maxAnisotropy, 1), 16)
   tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace
   tex.needsUpdate = true
   return tex
 }
 
 /**
- * Generates smoked-oak herringbone parquet diffuse, roughness, and bump maps.
+ * Generates a 1024x1024 warm dark-walnut herringbone parquet floor texture + smooth satin roughnessMap.
+ * Uses continuous smooth wood shading with zero pixel noise or harsh bump edges to eliminate
+ * specular aliasing and moire shimmer during camera orbit.
  */
-export function createHerringboneTextures(): ProceduralTextureSet {
+export function createHerringboneTextures(
+  maxAnisotropy = 16,
+): ProceduralTextureSet {
   const size = 1024
   const colorCanvas = document.createElement('canvas')
   colorCanvas.width = size
@@ -50,24 +57,16 @@ export function createHerringboneTextures(): ProceduralTextureSet {
   roughCanvas.height = size
   const rCtx = roughCanvas.getContext('2d')!
 
-  const bumpCanvas = document.createElement('canvas')
-  bumpCanvas.width = size
-  bumpCanvas.height = size
-  const bCtx = bumpCanvas.getContext('2d')!
-
-  // Base grout / bevel tone
-  cCtx.fillStyle = '#120d0a'
+  // Soft warm walnut mortar seam (never harsh pure black)
+  cCtx.fillStyle = '#251a13'
   cCtx.fillRect(0, 0, size, size)
-  rCtx.fillStyle = '#d8d8d8'
+  // Matte seam roughness (~0.82 -> 209)
+  rCtx.fillStyle = 'rgb(209, 209, 209)'
   rCtx.fillRect(0, 0, size, size)
-  bCtx.fillStyle = '#202020'
-  bCtx.fillRect(0, 0, size, size)
 
-  const rand = mulberry32(202601)
-  const unit = 64 // plank width; plank length = 4 * unit = 256
-  const plankW = unit
-  const plankL = unit * 4
-  const gap = 2
+  const cell = 64
+  const ratio = 4
+  const rand = mulberry32(88421)
 
   const drawPlank = (
     x: number,
@@ -77,173 +76,96 @@ export function createHerringboneTextures(): ProceduralTextureSet {
     horizontal: boolean,
   ) => {
     const shade = rand()
-    const baseR = Math.round(33 + shade * 16)
-    const baseG = Math.round(24 + shade * 12)
-    const baseB = Math.round(18 + shade * 9)
+    // Warm dark walnut centered cleanly around #3A2A20 (58, 42, 32)
+    const r0 = Math.round(52 + shade * 18)
+    const g0 = Math.round(37 + shade * 13)
+    const b0 = Math.round(28 + shade * 10)
+    const r1 = Math.round(r0 + 8)
+    const g1 = Math.round(g0 + 6)
+    const b1 = Math.round(b0 + 4)
 
-    const px = x + gap / 2
-    const py = y + gap / 2
-    const pw = w - gap
-    const ph = h - gap
+    const px = x + 1.5
+    const py = y + 1.5
+    const pw = w - 3
+    const ph = h - 3
 
-    // Color base
-    cCtx.fillStyle = `rgb(${baseR}, ${baseG}, ${baseB})`
+    // Smooth continuous wood plank base gradient
+    const plankGrad = horizontal
+      ? cCtx.createLinearGradient(px, py, px + pw, py)
+      : cCtx.createLinearGradient(px, py, px, py + ph)
+    plankGrad.addColorStop(0, `rgb(${r0}, ${g0}, ${b0})`)
+    plankGrad.addColorStop(0.5, `rgb(${r1}, ${g1}, ${b1})`)
+    plankGrad.addColorStop(1, `rgb(${r0}, ${g0}, ${b0})`)
+    cCtx.fillStyle = plankGrad
     cCtx.fillRect(px, py, pw, ph)
 
-    // Subtle wood grain lines
-    const grainLines = 18
-    for (let i = 0; i < grainLines; i++) {
-      const t = (i + rand() * 0.6) / grainLines
-      const alpha = 0.05 + rand() * 0.1
-      const dark = rand() > 0.45
-      cCtx.fillStyle = dark
-        ? `rgba(10, 7, 5, ${alpha})`
-        : `rgba(82, 60, 42, ${alpha * 0.75})`
+    // Soft, wide continuous grain bands (no crisp 1px aliasing lines)
+    cCtx.save()
+    cCtx.beginPath()
+    cCtx.rect(px, py, pw, ph)
+    cCtx.clip()
+    for (let i = 0; i < 6; i++) {
+      const bandT = (i + 0.5) / 6
+      const alpha = 0.035 + rand() * 0.045
+      const lighter = rand() > 0.5
+      cCtx.fillStyle = lighter
+        ? `rgba(116, 86, 62, ${alpha})`
+        : `rgba(28, 19, 13, ${alpha})`
       if (horizontal) {
-        cCtx.fillRect(px, py + t * ph, pw, 1 + rand() * 1.6)
+        const bandH = 6 + rand() * 8
+        cCtx.fillRect(px, py + bandT * ph - bandH / 2, pw, bandH)
       } else {
-        cCtx.fillRect(px + t * pw, py, 1 + rand() * 1.6, ph)
+        const bandW = 6 + rand() * 8
+        cCtx.fillRect(px + bandT * pw - bandW / 2, py, bandW, ph)
       }
     }
+    cCtx.restore()
 
-    // Subtle edge bevel highlight on smoked oak
-    cCtx.strokeStyle = 'rgba(110, 82, 56, 0.14)'
-    cCtx.lineWidth = 1
-    cCtx.strokeRect(px + 0.5, py + 0.5, pw - 1, ph - 1)
-
-    // Roughness (mid-matte satin oak: 120..175)
-    const roughVal = Math.round(122 + (1 - shade) * 46)
-    rCtx.fillStyle = `rgb(${roughVal}, ${roughVal}, ${roughVal})`
+    // Smooth satin roughness per plank strictly within 0.64..0.75 (rgb 164..192) — zero pixel noise
+    const roughVal = Math.round(164 + (1 - shade) * 28)
+    const roughGrad = horizontal
+      ? rCtx.createLinearGradient(px, py, px + pw, py)
+      : rCtx.createLinearGradient(px, py, px, py + ph)
+    roughGrad.addColorStop(0, `rgb(${roughVal + 4}, ${roughVal + 4}, ${roughVal + 4})`)
+    roughGrad.addColorStop(0.5, `rgb(${roughVal}, ${roughVal}, ${roughVal})`)
+    roughGrad.addColorStop(1, `rgb(${roughVal + 4}, ${roughVal + 4}, ${roughVal + 4})`)
+    rCtx.fillStyle = roughGrad
     rCtx.fillRect(px, py, pw, ph)
-
-    for (let i = 0; i < 10; i++) {
-      const t = rand()
-      const gv = Math.round(roughVal + (rand() - 0.5) * 28)
-      rCtx.fillStyle = `rgba(${gv}, ${gv}, ${gv}, 0.35)`
-      if (horizontal) {
-        rCtx.fillRect(px, py + t * ph, pw, 2)
-      } else {
-        rCtx.fillRect(px + t * pw, py, 2, ph)
-      }
-    }
-
-    // Bump (raised plank face vs recessed seam)
-    const bumpVal = Math.round(170 + shade * 35)
-    bCtx.fillStyle = `rgb(${bumpVal}, ${bumpVal}, ${bumpVal})`
-    bCtx.fillRect(px, py, pw, ph)
   }
 
-  // Tile a true interlocking herringbone weave seamlessly across 1024x1024
-  const step = unit
-  for (let row = -6; row < size / step + 6; row++) {
-    for (let col = -6; col < size / step + 6; col++) {
-      if ((row + col) % 2 === 0) {
-        const originX = col * step
-        const originY = row * step
-        if (Math.abs(col - row) % 4 === 0) {
-          drawPlank(originX, originY, plankL, plankW, true)
-        } else if (Math.abs(col - row) % 4 === 2) {
-          drawPlank(originX, originY, plankW, plankL, false)
-        }
-      }
-    }
-  }
-
-  // Ensure full coverage via clean alternating classic herringbone columns
-  cCtx.save()
-  rCtx.save()
-  bCtx.save()
-  cCtx.fillStyle = '#130e0b'
-  cCtx.fillRect(0, 0, size, size)
-  rCtx.fillStyle = '#dcdcdc'
-  rCtx.fillRect(0, 0, size, size)
-  bCtx.fillStyle = '#242424'
-  bCtx.fillRect(0, 0, size, size)
-
-  const cell = 64
-  const ratio = 4 // 4:1 plank ratio
-  const rand2 = mulberry32(88421)
-  const drawCleanPlank = (
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-    horizontal: boolean,
-  ) => {
-    const shade = rand2()
-    const baseR = Math.round(36 + shade * 17)
-    const baseG = Math.round(27 + shade * 13)
-    const baseB = Math.round(20 + shade * 10)
-    const px = x + 1.25
-    const py = y + 1.25
-    const pw = w - 2.5
-    const ph = h - 2.5
-
-    cCtx.fillStyle = `rgb(${baseR}, ${baseG}, ${baseB})`
-    cCtx.fillRect(px, py, pw, ph)
-
-    for (let i = 0; i < 16; i++) {
-      const t = (i + rand2() * 0.5) / 16
-      const alpha = 0.06 + rand2() * 0.1
-      cCtx.fillStyle =
-        rand2() > 0.42
-          ? `rgba(12, 8, 5, ${alpha})`
-          : `rgba(92, 68, 48, ${alpha * 0.7})`
-      if (horizontal) {
-        cCtx.fillRect(px, py + t * ph, pw, 1.3)
-      } else {
-        cCtx.fillRect(px + t * pw, py, 1.3, ph)
-      }
-    }
-
-    const roughVal = Math.round(126 + (1 - shade) * 44)
-    rCtx.fillStyle = `rgb(${roughVal}, ${roughVal}, ${roughVal})`
-    rCtx.fillRect(px, py, pw, ph)
-
-    const bumpVal = Math.round(175 + shade * 35)
-    bCtx.fillStyle = `rgb(${bumpVal}, ${bumpVal}, ${bumpVal})`
-    bCtx.fillRect(px, py, pw, ph)
-  }
-
-  // Classic 90-degree stepped herringbone tiling (period = ratio * cell = 256 -> divides 1024 cleanly!)
   for (let gx = -ratio; gx < size / cell + ratio; gx++) {
     for (let gy = -ratio; gy < size / cell + ratio; gy++) {
       const phase = (((gx + gy) % ratio) + ratio) % ratio
       if (phase === 0) {
-        // Horizontal plank starting at (gx, gy)
-        drawCleanPlank(gx * cell, gy * cell, ratio * cell, cell, true)
+        drawPlank(gx * cell, gy * cell, ratio * cell, cell, true)
       }
       if (phase === 2) {
-        // Vertical plank starting at (gx, gy)
-        drawCleanPlank(gx * cell, gy * cell, cell, ratio * cell, false)
+        drawPlank(gx * cell, gy * cell, cell, ratio * cell, false)
       }
     }
   }
-  cCtx.restore()
-  rCtx.restore()
-  bCtx.restore()
 
-  const map = configureTexture(colorCanvas, 4.5, 3.4, true)
-  const roughnessMap = configureTexture(roughCanvas, 4.5, 3.4, false)
-  const bumpMap = configureTexture(bumpCanvas, 4.5, 3.4, false)
+  // Architectural scale repeat (4 x 3) prevents micro-tile compression
+  const map = configureTexture(colorCanvas, 4, 3, true, maxAnisotropy)
+  const roughnessMap = configureTexture(roughCanvas, 4, 3, false, maxAnisotropy)
 
   return {
     map,
     roughnessMap,
-    bumpMap,
     dispose: () => {
       map.dispose()
       roughnessMap.dispose()
-      bumpMap.dispose()
     },
   }
 }
 
 /**
- * Generates warm dark architectural travertine / honed plaster textures for walls and dais.
+ * Generates smooth architectural travertine stone textures with mipmap & anisotropic filtering.
  */
-export function createTravertineTextures(): ProceduralTextureSet {
-  const size = 512
+export function createTravertineTextures(
+  maxAnisotropy = 16,
+): ProceduralTextureSet {
+  const size = 1024
   const colorCanvas = document.createElement('canvas')
   colorCanvas.width = size
   colorCanvas.height = size
@@ -256,44 +178,30 @@ export function createTravertineTextures(): ProceduralTextureSet {
 
   const rand = mulberry32(41902)
 
-  // Warm dark travertine base (#2A2420)
-  cCtx.fillStyle = '#2b2520'
+  cCtx.fillStyle = '#473d36'
   cCtx.fillRect(0, 0, size, size)
-  rCtx.fillStyle = '#cfcfcf'
+  // Soft matte travertine roughness (~0.78..0.86)
+  rCtx.fillStyle = 'rgb(206, 206, 206)'
   rCtx.fillRect(0, 0, size, size)
 
-  // Horizontal sedimentary limestone strata
-  for (let i = 0; i < 160; i++) {
+  // Continuous horizontal sedimentary stone strata
+  for (let i = 0; i < 140; i++) {
     const y = rand() * size
-    const h = 1 + rand() * 8
-    const light = rand() > 0.5
-    const alpha = 0.03 + rand() * 0.075
+    const h = 4 + rand() * 18
+    const light = rand() > 0.45
+    const alpha = 0.03 + rand() * 0.065
     cCtx.fillStyle = light
-      ? `rgba(201, 190, 176, ${alpha})`
-      : `rgba(18, 14, 12, ${alpha * 1.4})`
+      ? `rgba(214, 200, 184, ${alpha})`
+      : `rgba(28, 22, 18, ${alpha * 1.15})`
     cCtx.fillRect(0, y, size, h)
 
-    const rv = light ? 218 : 185
-    rCtx.fillStyle = `rgba(${rv}, ${rv}, ${rv}, ${alpha * 2})`
+    const rv = light ? 216 : 196
+    rCtx.fillStyle = `rgba(${rv}, ${rv}, ${rv}, ${alpha * 1.4})`
     rCtx.fillRect(0, y, size, h)
   }
 
-  // Subtle stone pores and mineral grain
-  for (let i = 0; i < 1800; i++) {
-    const x = rand() * size
-    const y = rand() * size
-    const w = 1 + rand() * 5
-    const h = 1 + rand() * 1.5
-    const alpha = 0.04 + rand() * 0.08
-    cCtx.fillStyle =
-      rand() > 0.35
-        ? `rgba(14, 11, 9, ${alpha})`
-        : `rgba(196, 182, 165, ${alpha * 0.7})`
-    cCtx.fillRect(x, y, w, h)
-  }
-
-  const map = configureTexture(colorCanvas, 3, 2, true)
-  const roughnessMap = configureTexture(roughCanvas, 3, 2, false)
+  const map = configureTexture(colorCanvas, 3, 2, true, maxAnisotropy)
+  const roughnessMap = configureTexture(roughCanvas, 3, 2, false, maxAnisotropy)
 
   return {
     map,
@@ -306,9 +214,11 @@ export function createTravertineTextures(): ProceduralTextureSet {
 }
 
 /**
- * Generates deep obsidian/espresso marble with subtle brushed-gold and ivory calcite veining.
+ * Deep charcoal-espresso marble with warm brushed-gold and travertine calcite veins.
  */
-export function createDarkMarbleTextures(): ProceduralTextureSet {
+export function createDarkMarbleTextures(
+  maxAnisotropy = 16,
+): ProceduralTextureSet {
   const width = 1024
   const height = 512
   const colorCanvas = document.createElement('canvas')
@@ -324,36 +234,34 @@ export function createDarkMarbleTextures(): ProceduralTextureSet {
   const rand = mulberry32(90210)
 
   const grad = cCtx.createLinearGradient(0, 0, width, height)
-  grad.addColorStop(0, '#14110f')
-  grad.addColorStop(0.5, '#1b1613')
-  grad.addColorStop(1, '#13100e')
+  grad.addColorStop(0, '#1e1916')
+  grad.addColorStop(0.5, '#29221d')
+  grad.addColorStop(1, '#1c1714')
   cCtx.fillStyle = grad
   cCtx.fillRect(0, 0, width, height)
 
-  // Highly polished marble roughness base
-  rCtx.fillStyle = '#383838'
+  // Smooth honed-to-polished marble roughness (~0.28..0.38)
+  rCtx.fillStyle = 'rgb(78, 78, 78)'
   rCtx.fillRect(0, 0, width, height)
 
-  // Soft cloudy stone patches
   for (let i = 0; i < 40; i++) {
     const cx = rand() * width
     const cy = rand() * height
-    const rad = 40 + rand() * 130
+    const rad = 50 + rand() * 140
     const patch = cCtx.createRadialGradient(cx, cy, 4, cx, cy, rad)
-    patch.addColorStop(0, 'rgba(54, 44, 37, 0.14)')
-    patch.addColorStop(1, 'rgba(20, 17, 15, 0)')
+    patch.addColorStop(0, 'rgba(72, 58, 48, 0.18)')
+    patch.addColorStop(1, 'rgba(26, 21, 18, 0)')
     cCtx.fillStyle = patch
     cCtx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2)
   }
 
-  // Organic mineral veins
-  for (let v = 0; v < 22; v++) {
+  for (let v = 0; v < 24; v++) {
     let x = rand() * width
     let y = rand() * height
     let angle = (rand() - 0.5) * 0.7 - 0.25
-    const isGold = rand() > 0.55
-    const lineW = 0.6 + rand() * 1.9
-    const alpha = isGold ? 0.16 + rand() * 0.22 : 0.1 + rand() * 0.16
+    const isGold = rand() > 0.48
+    const lineW = 1.0 + rand() * 2.2
+    const alpha = isGold ? 0.2 + rand() * 0.22 : 0.12 + rand() * 0.16
 
     cCtx.beginPath()
     cCtx.moveTo(x, y)
@@ -370,18 +278,18 @@ export function createDarkMarbleTextures(): ProceduralTextureSet {
     }
 
     cCtx.strokeStyle = isGold
-      ? `rgba(200, 162, 106, ${alpha})`
-      : `rgba(218, 206, 194, ${alpha})`
+      ? `rgba(212, 173, 114, ${alpha})`
+      : `rgba(226, 214, 200, ${alpha})`
     cCtx.lineWidth = lineW
     cCtx.stroke()
 
-    rCtx.strokeStyle = `rgba(92, 92, 92, ${alpha * 1.5})`
-    rCtx.lineWidth = lineW * 1.5
+    rCtx.strokeStyle = `rgba(104, 104, 104, ${alpha * 1.2})`
+    rCtx.lineWidth = lineW * 1.4
     rCtx.stroke()
   }
 
-  const map = configureTexture(colorCanvas, 1, 1, true)
-  const roughnessMap = configureTexture(roughCanvas, 1, 1, false)
+  const map = configureTexture(colorCanvas, 1, 1, true, maxAnisotropy)
+  const roughnessMap = configureTexture(roughCanvas, 1, 1, false, maxAnisotropy)
 
   return {
     map,
@@ -391,6 +299,113 @@ export function createDarkMarbleTextures(): ProceduralTextureSet {
       roughnessMap.dispose()
     },
   }
+}
+
+/**
+ * Generates warm fine-grained walnut wood texture for fine-dining tabletops.
+ */
+export function createWalnutTableTexture(
+  maxAnisotropy = 16,
+): THREE.CanvasTexture {
+  const size = 512
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  const rand = mulberry32(31415)
+
+  const grad = ctx.createLinearGradient(0, 0, size, size)
+  grad.addColorStop(0, '#443125')
+  grad.addColorStop(0.5, '#4e382a')
+  grad.addColorStop(1, '#3c2a1f')
+  ctx.fillStyle = grad
+  ctx.fillRect(0, 0, size, size)
+
+  for (let i = 0; i < 90; i++) {
+    const y = rand() * size
+    const h = 3 + rand() * 7
+    const alpha = 0.04 + rand() * 0.09
+    ctx.fillStyle =
+      rand() > 0.45
+        ? `rgba(24, 15, 10, ${alpha})`
+        : `rgba(136, 99, 72, ${alpha * 0.75})`
+    ctx.fillRect(0, y, size, h)
+  }
+
+  return configureTexture(canvas, 1, 1, true, maxAnisotropy)
+}
+
+/**
+ * Generates warm beige-travertine marble texture for Private Vault & signature tabletops.
+ */
+export function createTravertineMarbleTexture(
+  maxAnisotropy = 16,
+): THREE.CanvasTexture {
+  const size = 512
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')!
+  const rand = mulberry32(55123)
+
+  ctx.fillStyle = '#9c8f7f'
+  ctx.fillRect(0, 0, size, size)
+
+  for (let i = 0; i < 95; i++) {
+    const y = rand() * size
+    const h = 3 + rand() * 12
+    const alpha = 0.05 + rand() * 0.08
+    ctx.fillStyle =
+      rand() > 0.5
+        ? `rgba(228, 218, 204, ${alpha})`
+        : `rgba(74, 61, 50, ${alpha})`
+    ctx.fillRect(0, y, size, h)
+  }
+
+  for (let v = 0; v < 14; v++) {
+    let x = rand() * size
+    let y = rand() * size
+    let angle = (rand() - 0.5) * 0.4
+    ctx.beginPath()
+    ctx.moveTo(x, y)
+    for (let s = 0; s < 35; s++) {
+      angle += (rand() - 0.5) * 0.25
+      x += Math.cos(angle) * 14
+      y += Math.sin(angle) * 6
+      ctx.lineTo(x, y)
+    }
+    ctx.strokeStyle = 'rgba(244, 236, 224, 0.2)'
+    ctx.lineWidth = 1.4
+    ctx.stroke()
+  }
+
+  return configureTexture(canvas, 1, 1, true, maxAnisotropy)
+}
+
+/**
+ * Soft warm radial glow sprite texture for candle flame halos (zero pointLight FPS cost).
+ */
+export function createCandleGlowTexture(): THREE.CanvasTexture {
+  const size = 128
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')!
+
+  const half = size / 2
+  const grad = ctx.createRadialGradient(half, half, 2, half, half, half)
+  grad.addColorStop(0.0, 'rgba(255, 240, 200, 0.95)')
+  grad.addColorStop(0.22, 'rgba(255, 188, 98, 0.55)')
+  grad.addColorStop(0.55, 'rgba(255, 146, 56, 0.16)')
+  grad.addColorStop(1.0, 'rgba(255, 120, 32, 0.0)')
+
+  ctx.fillStyle = grad
+  ctx.fillRect(0, 0, size, size)
+
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.needsUpdate = true
+  return tex
 }
 
 /**
@@ -406,49 +421,47 @@ export function createWindowSkyTexture(mode: AmbienceMode): THREE.CanvasTexture 
 
   const grad = ctx.createLinearGradient(0, 0, 0, height)
   if (mode === 'golden-hour') {
-    grad.addColorStop(0.0, '#1f1929')
-    grad.addColorStop(0.28, '#4d2b31')
-    grad.addColorStop(0.55, '#a8532f')
-    grad.addColorStop(0.76, '#e58e49')
-    grad.addColorStop(0.92, '#ffca80')
-    grad.addColorStop(1.0, '#d68b4c')
+    grad.addColorStop(0.0, '#261d33')
+    grad.addColorStop(0.28, '#5c3438')
+    grad.addColorStop(0.55, '#bc5e34')
+    grad.addColorStop(0.76, '#ef9c52')
+    grad.addColorStop(0.92, '#ffd48f')
+    grad.addColorStop(1.0, '#df9352')
   } else {
-    grad.addColorStop(0.0, '#07080f')
-    grad.addColorStop(0.32, '#14121d')
-    grad.addColorStop(0.62, '#2d1c1d')
-    grad.addColorStop(0.82, '#693924')
-    grad.addColorStop(0.95, '#b66a35')
-    grad.addColorStop(1.0, '#3a2216')
+    grad.addColorStop(0.0, '#0c0e18')
+    grad.addColorStop(0.32, '#1b1828')
+    grad.addColorStop(0.62, '#3c2424')
+    grad.addColorStop(0.82, '#7d4429')
+    grad.addColorStop(0.95, '#c8773c')
+    grad.addColorStop(1.0, '#462a1b')
   }
 
   ctx.fillStyle = grad
   ctx.fillRect(0, 0, width, height)
 
-  // Soft radiant low-horizon glow
   const sunGlow = ctx.createRadialGradient(
     width * 0.52,
-    height * (mode === 'golden-hour' ? 0.78 : 0.88),
+    height * (mode === 'golden-hour' ? 0.78 : 0.87),
     12,
     width * 0.52,
-    height * (mode === 'golden-hour' ? 0.78 : 0.88),
-    width * 0.65,
+    height * (mode === 'golden-hour' ? 0.78 : 0.87),
+    width * 0.68,
   )
   sunGlow.addColorStop(
     0,
     mode === 'golden-hour'
-      ? 'rgba(255, 224, 168, 0.72)'
-      : 'rgba(255, 174, 82, 0.32)',
+      ? 'rgba(255, 228, 176, 0.78)'
+      : 'rgba(255, 180, 92, 0.38)',
   )
   sunGlow.addColorStop(1, 'rgba(255, 174, 82, 0)')
   ctx.fillStyle = sunGlow
   ctx.fillRect(0, 0, width, height)
 
-  // Subtle distant city silhouette & warm bokeh lights near bottom horizon
   const rand = mulberry32(mode === 'golden-hour' ? 771 : 772)
   ctx.fillStyle =
     mode === 'golden-hour'
-      ? 'rgba(24, 15, 14, 0.42)'
-      : 'rgba(10, 8, 9, 0.68)'
+      ? 'rgba(28, 18, 16, 0.38)'
+      : 'rgba(12, 9, 10, 0.62)'
   let bx = 0
   while (bx < width) {
     const bw = 22 + rand() * 44
@@ -457,25 +470,28 @@ export function createWindowSkyTexture(mode: AmbienceMode): THREE.CanvasTexture 
     bx += bw
   }
 
-  for (let i = 0; i < 42; i++) {
+  for (let i = 0; i < 48; i++) {
     const lx = rand() * width
     const ly = height - 10 - rand() * 78
-    const lr = 1.5 + rand() * 3.5
-    const lg = ctx.createRadialGradient(lx, ly, 0.3, lx, ly, lr * 2.2)
+    const lr = 1.6 + rand() * 3.6
+    const lg = ctx.createRadialGradient(lx, ly, 0.3, lx, ly, lr * 2.3)
     lg.addColorStop(
       0,
       mode === 'golden-hour'
-        ? 'rgba(255, 228, 178, 0.55)'
-        : 'rgba(255, 186, 102, 0.75)',
+        ? 'rgba(255, 232, 184, 0.6)'
+        : 'rgba(255, 192, 110, 0.82)',
     )
     lg.addColorStop(1, 'rgba(255, 174, 82, 0)')
     ctx.fillStyle = lg
     ctx.beginPath()
-    ctx.arc(lx, ly, lr * 2.2, 0, Math.PI * 2)
+    ctx.arc(lx, ly, lr * 2.3, 0, Math.PI * 2)
     ctx.fill()
   }
 
   const tex = new THREE.CanvasTexture(canvas)
+  tex.generateMipmaps = true
+  tex.minFilter = THREE.LinearMipmapLinearFilter
+  tex.magFilter = THREE.LinearFilter
   tex.colorSpace = THREE.SRGBColorSpace
   tex.needsUpdate = true
   return tex

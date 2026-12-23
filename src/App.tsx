@@ -1,3 +1,4 @@
+import { TableActionPanel } from './components/TableActionPanel.tsx'
 import { TopBar } from './components/TopBar.tsx'
 import { ZoneNav } from './components/ZoneNav.tsx'
 import { RestaurantScene } from './scene/RestaurantScene.tsx'
@@ -9,6 +10,7 @@ export default function App() {
       <main className="h-full w-full">
         <RestaurantScene />
       </main>
+      <TableActionPanel />
       <ZoneNav />
     </div>
   )

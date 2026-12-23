@@ -14,7 +14,7 @@ export type CameraMode = 'overview' | 'table-focus' | 'pov'
 
 export type TableAvailability = 'available' | 'occupied'
 
-export type TableVisualStatus = 'available' | 'selected' | 'occupied' | 'muted'
+export type TableVisualStatus = 'available' | 'selected' | 'occupied' | 'ineligible'
 
 export type Vec3 = [number, number, number]
 
@@ -27,8 +27,14 @@ export interface RestaurantTable {
   minGuests: number
   position: [number, 0, number]
   rotationY: number
+  /** 3/4 closeup focus target (offset slightly so table leaves right-side room for drawer) */
   cameraTarget: Vec3
+  /** 3/4 closeup camera position (~y = 2.8) */
   cameraPos: Vec3
+  /** Seated eye-level camera position (~y = 1.32 above table floor) */
+  seatPovPos: Vec3
+  /** Seated eye-level look target across candle & crystal glasses toward the hero view */
+  seatPovTarget: Vec3
   viewNote: string
   tastingTier: string
   availability: Record<TimeSlot, TableAvailability>

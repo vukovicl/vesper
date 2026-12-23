@@ -1,0 +1,1148 @@
+import { Html, useCursor } from '@react-three/drei'
+import { useFrame, useThree } from '@react-three/fiber'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import * as THREE from 'three'
+import {
+  HALL_DIMENSIONS,
+  isTableBookable,
+  isTableEligibleForParty,
+  PALETTE,
+  TABLES,
+  ZONE_DISPLAY_NAMES,
+} from '../data/tables.ts'
+import { useBookingStore } from '../store/useBookingStore.ts'
+import type {
+  PartySize,
+  RestaurantTable,
+  TableVisualStatus,
+} from '../types/reservation.ts'
+import {
+  createCandleGlowTexture,
+  createTravertineMarbleTexture,
+  createWalnutTableTexture,
+} from './textures.ts'
+
+interface SeatSpec {
+  chairPos: [number, number]
+  chairRotY: number
+  settingPos: [number, number]
+  settingRotY: number
+}
+
+function getRectTableDims(capacity: PartySize): {
+  width: number
+  depth: number
+  cornerRadius: number
+} {
+  if (capacity === 8) return { width: 1.52, depth: 2.76, cornerRadius: 0.14 }
+  if (capacity === 6) return { width: 1.46, depth: 2.16, cornerRadius: 0.14 }
+  return { width: 1.34, depth: 0.92, cornerRadius: 0.12 }
+}
+
+function createRoundedRectShape(
+  width: number,
+  depth: number,
+  radius: number,
+): THREE.Shape {
+  const hw = width / 2
+  const hd = depth / 2
+  const r = Math.min(radius, hw, hd)
+  const s = new THREE.Shape()
+  s.moveTo(-hw + r, -hd)
+  s.lineTo(hw - r, -hd)
+  s.quadraticCurveTo(hw, -hd, hw, -hd + r)
+  s.lineTo(hw, hd - r)
+  s.quadraticCurveTo(hw, hd, hw - r, hd)
+  s.lineTo(-hw + r, hd)
+  s.quadraticCurveTo(-hw, hd, -hw, hd - r)
+  s.lineTo(-hw, -hd + r)
+  s.quadraticCurveTo(-hw, -hd, -hw + r, -hd)
+  return s
+}
+
+function createRoundedRectTabletopGeometry(
+  width: number,
+  depth: number,
+  radius: number,
+  thickness: number,
+): THREE.ExtrudeGeometry {
+  const shape = createRoundedRectShape(width, depth, radius)
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thickness,
+    bevelEnabled: true,
+    bevelThickness: 0.01,
+    bevelSize: 0.012,
+    bevelSegments: 2,
+    curveSegments: 14,
+  })
+  // Lay flat in XZ plane centered vertically around y = 0
+  geo.rotateX(-Math.PI / 2)
+  geo.translate(0, -thickness / 2, 0)
+  geo.computeVertexNormals()
+  return geo
+}
+
+function createRoundedRectFloorRingGeometry(
+  width: number,
+  depth: number,
+  radius: number,
+  strokeWidth: number,
+): THREE.ShapeGeometry {
+  const outer = createRoundedRectShape(width, depth, radius)
+  const innerW = Math.max(0.1, width - strokeWidth * 2)
+  const innerD = Math.max(0.1, depth - strokeWidth * 2)
+  const innerR = Math.max(0.02, radius - strokeWidth)
+  const hw = innerW / 2
+  const hd = innerD / 2
+  const hole = new THREE.Path()
+  hole.moveTo(-hw + innerR, -hd)
+  hole.lineTo(hw - innerR, -hd)
+  hole.quadraticCurveTo(hw, -hd, hw, -hd + innerR)
+  hole.lineTo(hw, hd - innerR)
+  hole.quadraticCurveTo(hw, hd, hw - innerR, hd)
+  hole.lineTo(-hw + innerR, hd)
+  hole.quadraticCurveTo(-hw, hd, -hw, hd - innerR)
+  hole.lineTo(-hw, -hd + innerR)
+  hole.quadraticCurveTo(-hw, -hd, -hw + innerR, -hd)
+  outer.holes.push(hole)
+
+  const geo = new THREE.ShapeGeometry(outer, 16)
+  geo.rotateX(-Math.PI / 2)
+  return geo
+}
+
+function getTableSeats(table: RestaurantTable): SeatSpec[] {
+  if (table.shape === 'counter') {
+    return [-0.42, 0.42].map((cx) => ({
+      chairPos: [cx, 0.62],
+      chairRotY: 0, // faces -Z toward marble counter
+      settingPos: [cx, -0.02],
+      settingRotY: 0,
+    }))
+  }
+
+  if (table.shape === 'round') {
+    const offsets: Array<[number, number]> =
+      table.zone === 'window'
+        ? [
+            [0, -0.74],
+            [0, 0.74],
+          ]
+        : [
+            [-0.74, 0],
+            [0.74, 0],
+          ]
+    return offsets.map(([cx, cz]) => {
+      const rotY = Math.atan2(cx, cz)
+      const scale = 0.34 / Math.hypot(cx, cz)
+      return {
+        chairPos: [cx, cz],
+        chairRotY: rotY,
+        settingPos: [cx * scale, cz * scale],
+        settingRotY: rotY,
+      }
+    })
+  }
+
+  if (table.capacity === 4) {
+    const seats: Array<{ chair: [number, number]; setting: [number, number] }> = [
+      { chair: [-0.35, -0.7], setting: [-0.35, -0.27] },
+      { chair: [0.35, -0.7], setting: [0.35, -0.27] },
+      { chair: [-0.35, 0.7], setting: [-0.35, 0.27] },
+      { chair: [0.35, 0.7], setting: [0.35, 0.27] },
+    ]
+    return seats.map(({ chair: [cx, cz], setting }) => {
+      const rotY = cz < 0 ? Math.PI : 0
+      return {
+        chairPos: [cx, cz],
+        chairRotY: rotY,
+        settingPos: setting,
+        settingRotY: rotY,
+      }
+    })
+  }
+
+  if (table.capacity === 6) {
+    const zs = [-0.64, 0, 0.64]
+    const result: SeatSpec[] = []
+    for (const z of zs) {
+      result.push({
+        chairPos: [-0.96, z],
+        chairRotY: -Math.PI / 2,
+        settingPos: [-0.48, z],
+        settingRotY: -Math.PI / 2,
+      })
+      result.push({
+        chairPos: [0.96, z],
+        chairRotY: Math.PI / 2,
+        settingPos: [0.48, z],
+        settingRotY: Math.PI / 2,
+      })
+    }
+    return result
+  }
+
+  // 8-top Private Vault grand table
+  const zs = [-0.94, -0.31, 0.31, 0.94]
+  const result: SeatSpec[] = []
+  for (const z of zs) {
+    result.push({
+      chairPos: [-1.0, z],
+      chairRotY: -Math.PI / 2,
+      settingPos: [-0.51, z],
+      settingRotY: -Math.PI / 2,
+    })
+    result.push({
+      chairPos: [1.0, z],
+      chairRotY: Math.PI / 2,
+      settingPos: [0.51, z],
+      settingRotY: Math.PI / 2,
+    })
+  }
+  return result
+}
+
+/**
+ * Sculpted architectural fine-dining chair:
+ * 4 slender tapered dark legs, rounded upholstered cognac/taupe velvet seat,
+ * and curved low wrap-around backrest facing local -Z.
+ */
+function DiningChair({
+  position,
+  rotationY,
+  muted,
+}: {
+  position: [number, number]
+  rotationY: number
+  muted: boolean
+}) {
+  const upholsteryColor = muted ? '#2c231e' : '#4a382d'
+  const legColor = '#1c1613'
+
+  return (
+    <group position={[position[0], 0, position[1]]} rotation={[0, rotationY, 0]}>
+      {/* 4 slender tapered splayed legs */}
+      {[
+        [-0.145, -0.145, 0.06, -0.06],
+        [0.145, -0.145, 0.06, 0.06],
+        [-0.145, 0.145, -0.06, -0.06],
+        [0.145, 0.145, -0.06, 0.06],
+      ].map(([lx, lz, rx, rz], idx) => (
+        <mesh key={idx} position={[lx, 0.22, lz]} rotation={[rx, 0, rz]} castShadow>
+          <cylinderGeometry args={[0.014, 0.01, 0.44, 8]} />
+          <meshStandardMaterial color={legColor} roughness={0.42} metalness={0.48} />
+        </mesh>
+      ))}
+
+      {/* Subtle brass leg ferrules */}
+      {[
+        [-0.155, -0.155],
+        [0.155, -0.155],
+        [-0.155, 0.155],
+        [0.155, 0.155],
+      ].map(([fx, fz], idx) => (
+        <mesh key={idx} position={[fx, 0.025, fz]}>
+          <cylinderGeometry args={[0.011, 0.01, 0.05, 8]} />
+          <meshStandardMaterial color={PALETTE.brass} metalness={0.88} roughness={0.28} />
+        </mesh>
+      ))}
+
+      {/* Rounded upholstered seat cushion */}
+      <mesh position={[0, 0.455, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.215, 0.205, 0.065, 22]} />
+        <meshStandardMaterial color={upholsteryColor} roughness={0.82} metalness={0.05} />
+      </mesh>
+
+      {/* Curved low wrap-around backrest (wraps around local +Z behind guest) */}
+      <mesh position={[0, 0.65, 0.01]} castShadow>
+        <cylinderGeometry
+          args={[
+            0.225,
+            0.215,
+            0.21,
+            22,
+            1,
+            true,
+            -Math.PI * 0.48,
+            Math.PI * 0.96,
+          ]}
+        />
+        <meshStandardMaterial
+          color={upholsteryColor}
+          roughness={0.82}
+          metalness={0.05}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+
+      {/* Inner backrest upholstery thickness liner */}
+      <mesh position={[0, 0.65, 0.01]}>
+        <cylinderGeometry
+          args={[
+            0.202,
+            0.194,
+            0.205,
+            22,
+            1,
+            true,
+            -Math.PI * 0.46,
+            Math.PI * 0.92,
+          ]}
+        />
+        <meshStandardMaterial
+          color={muted ? '#261e1a' : '#3e2f26'}
+          roughness={0.86}
+          metalness={0.04}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+
+      {/* Twin slender vertical back posts linking seat to curved backrest */}
+      {[-0.14, 0.14].map((px) => (
+        <mesh key={px} position={[px, 0.56, 0.165]} castShadow>
+          <cylinderGeometry args={[0.011, 0.012, 0.22, 8]} />
+          <meshStandardMaterial color={legColor} roughness={0.4} metalness={0.55} />
+        </mesh>
+      ))}
+    </group>
+  )
+}
+
+/**
+ * Fine-dining bar stool for Chef's Counter:
+ * tall slender splayed legs, brushed brass circular footrest ring, upholstered seat & low curved backrest.
+ */
+function BarStool({
+  position,
+  muted,
+}: {
+  position: [number, number]
+  muted: boolean
+}) {
+  const upholsteryColor = muted ? '#2c231e' : '#4d3a2f'
+
+  return (
+    <group position={[position[0], 0, position[1]]}>
+      {/* 4 slender splayed dark legs */}
+      {[
+        [-0.145, -0.145, 0.045, -0.045],
+        [0.145, -0.145, 0.045, 0.045],
+        [-0.145, 0.145, -0.045, -0.045],
+        [0.145, 0.145, -0.045, 0.045],
+      ].map(([lx, lz, rx, rz], idx) => (
+        <mesh key={idx} position={[lx, 0.355, lz]} rotation={[rx, 0, rz]} castShadow>
+          <cylinderGeometry args={[0.012, 0.01, 0.71, 8]} />
+          <meshStandardMaterial color="#1a1512" roughness={0.38} metalness={0.55} />
+        </mesh>
+      ))}
+
+      {/* Brushed brass circular footrest ring */}
+      <mesh position={[0, 0.26, 0]} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[0.185, 0.01, 8, 28]} />
+        <meshStandardMaterial color={PALETTE.brass} metalness={0.9} roughness={0.24} />
+      </mesh>
+
+      {/* Cushioned swivel seat */}
+      <mesh position={[0, 0.72, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.195, 0.185, 0.062, 22]} />
+        <meshStandardMaterial color={upholsteryColor} roughness={0.78} metalness={0.05} />
+      </mesh>
+
+      {/* Low sculptural curved backrest */}
+      <mesh position={[0, 0.86, 0.01]} castShadow>
+        <cylinderGeometry
+          args={[
+            0.205,
+            0.198,
+            0.14,
+            20,
+            1,
+            true,
+            -Math.PI * 0.44,
+            Math.PI * 0.88,
+          ]}
+        />
+        <meshStandardMaterial
+          color={upholsteryColor}
+          roughness={0.8}
+          metalness={0.05}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+      {[-0.12, 0.12].map((px) => (
+        <mesh key={px} position={[px, 0.79, 0.155]}>
+          <cylinderGeometry args={[0.01, 0.01, 0.14, 8]} />
+          <meshStandardMaterial color={PALETTE.brass} metalness={0.88} roughness={0.28} />
+        </mesh>
+      ))}
+    </group>
+  )
+}
+
+/**
+ * Ceramic ivory dinner plate, subtle brass cutlery, and crystal wine glass per guest seat.
+ */
+function PlaceSetting({
+  position,
+  rotationY,
+  tableTopY,
+  withPlacemat = false,
+}: {
+  position: [number, number]
+  rotationY: number
+  tableTopY: number
+  withPlacemat?: boolean
+}) {
+  return (
+    <group
+      position={[position[0], tableTopY, position[1]]}
+      rotation={[0, rotationY, 0]}
+    >
+      {withPlacemat && (
+        <mesh position={[0, 0.004, 0]} receiveShadow>
+          <boxGeometry args={[0.46, 0.008, 0.32]} />
+          <meshStandardMaterial color="#2a221d" roughness={0.82} metalness={0.08} />
+        </mesh>
+      )}
+
+      {/* Warm ivory ceramic charger & dinner plate */}
+      <mesh position={[0, 0.01, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.125, 0.11, 0.012, 22]} />
+        <meshStandardMaterial color="#E6DDD2" roughness={0.34} metalness={0.05} />
+      </mesh>
+      <mesh position={[0, 0.017, 0]}>
+        <cylinderGeometry args={[0.088, 0.082, 0.008, 20]} />
+        <meshStandardMaterial color="#EFE8DF" roughness={0.28} metalness={0.05} />
+      </mesh>
+
+      {/* Subtle brushed brass knife (right) and fork (left) */}
+      <mesh position={[0.165, 0.009, 0]}>
+        <boxGeometry args={[0.01, 0.004, 0.16]} />
+        <meshStandardMaterial color={PALETTE.brass} metalness={0.9} roughness={0.22} />
+      </mesh>
+      <mesh position={[-0.165, 0.009, 0]}>
+        <boxGeometry args={[0.01, 0.004, 0.15]} />
+        <meshStandardMaterial color={PALETTE.brass} metalness={0.9} roughness={0.22} />
+      </mesh>
+
+      {/* Crystal wine glass positioned upper-right of the plate */}
+      <group position={[0.145, 0.008, -0.105]}>
+        {/* Glass foot */}
+        <mesh position={[0, 0.003, 0]}>
+          <cylinderGeometry args={[0.026, 0.028, 0.005, 14]} />
+          <meshStandardMaterial
+            color="#f5efe6"
+            transparent
+            opacity={0.42}
+            roughness={0.08}
+            metalness={0.2}
+          />
+        </mesh>
+        {/* Ultra-fine stem */}
+        <mesh position={[0, 0.05, 0]}>
+          <cylinderGeometry args={[0.0038, 0.0038, 0.09, 8]} />
+          <meshStandardMaterial
+            color="#f7f2ea"
+            transparent
+            opacity={0.45}
+            roughness={0.06}
+            metalness={0.25}
+          />
+        </mesh>
+        {/* Delicate tulip wine bowl */}
+        <mesh position={[0, 0.125, 0]}>
+          <cylinderGeometry args={[0.026, 0.033, 0.085, 16, 1, true]} />
+          <meshPhysicalMaterial
+            color="#ffffff"
+            transparent
+            opacity={0.34}
+            roughness={0.05}
+            metalness={0.08}
+            reflectivity={0.95}
+            side={THREE.DoubleSide}
+            depthWrite={false}
+          />
+        </mesh>
+      </group>
+    </group>
+  )
+}
+
+/**
+ * Brass candlestick with cream wax pillar & organically flickering emissive flame + soft glow halo.
+ */
+function AnimatedCandle({
+  position,
+  lit,
+  boosted,
+  phaseOffset,
+  glowMap,
+}: {
+  position: [number, number, number]
+  lit: boolean
+  boosted: boolean
+  phaseOffset: number
+  glowMap: THREE.CanvasTexture
+}) {
+  const flameRef = useRef<THREE.Mesh>(null)
+  const haloRef = useRef<THREE.Sprite>(null)
+
+  useFrame(({ clock }) => {
+    if (!lit) return
+    const t = clock.getElapsedTime()
+    const flicker =
+      Math.sin(t * 7.2 + phaseOffset) * 0.08 +
+      Math.sin(t * 13.7 + phaseOffset * 1.9) * 0.045
+    const sway = Math.sin(t * 5.4 + phaseOffset * 0.7) * 0.004
+
+    if (flameRef.current) {
+      flameRef.current.scale.set(
+        1 - flicker * 0.3,
+        1 + flicker * 1.5,
+        1 - flicker * 0.3,
+      )
+      flameRef.current.position.x = sway
+    }
+    if (haloRef.current) {
+      const baseScale = boosted ? 0.42 : 0.31
+      const s = baseScale + flicker * 0.18
+      haloRef.current.scale.set(s, s, 1)
+    }
+  })
+
+  return (
+    <group position={position}>
+      {/* Brushed brass candle holder base */}
+      <mesh position={[0, 0.008, 0]} castShadow>
+        <cylinderGeometry args={[0.042, 0.048, 0.016, 16]} />
+        <meshStandardMaterial color={PALETTE.brass} metalness={0.9} roughness={0.24} />
+      </mesh>
+      {/* Cream wax pillar */}
+      <mesh position={[0, 0.052, 0]} castShadow>
+        <cylinderGeometry args={[0.02, 0.022, 0.075, 14]} />
+        <meshStandardMaterial color="#EFE6D8" roughness={0.75} metalness={0.02} />
+      </mesh>
+      {/* Dark wick */}
+      <mesh position={[0, 0.095, 0]}>
+        <cylinderGeometry args={[0.0022, 0.0022, 0.014, 6]} />
+        <meshStandardMaterial color="#1a1410" roughness={0.9} />
+      </mesh>
+
+      {lit && (
+        <group position={[0, 0.118, 0]}>
+          {/* Elongated emissive flickering teardrop flame */}
+          <mesh ref={flameRef}>
+            <coneGeometry args={[0.012, 0.042, 10]} />
+            <meshStandardMaterial
+              color="#FFF0C4"
+              emissive="#FFBE6B"
+              emissiveIntensity={boosted ? 3.2 : 2.3}
+              toneMapped={false}
+            />
+          </mesh>
+          {/* Soft warm halo sprite (zero pointLight overhead) */}
+          <sprite ref={haloRef} position={[0, 0.008, 0]} scale={[0.31, 0.31, 1]}>
+            <spriteMaterial
+              map={glowMap}
+              transparent
+              opacity={boosted ? 0.92 : 0.72}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+            />
+          </sprite>
+        </group>
+      )}
+    </group>
+  )
+}
+
+/**
+ * Sculptural ribbed/fluted architectural pedestal column.
+ */
+function SculptedPedestal({
+  position = [0, 0, 0],
+  height = 0.72,
+}: {
+  position?: [number, number, number]
+  height?: number
+}) {
+  const fluteAngles = useMemo(
+    () => Array.from({ length: 10 }, (_, i) => (i / 10) * Math.PI * 2),
+    [],
+  )
+
+  return (
+    <group position={position}>
+      {/* Stepped dark bronze plinth + brass trim collar */}
+      <mesh position={[0, 0.02, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.26, 0.29, 0.04, 24]} />
+        <meshStandardMaterial color="#1d1714" roughness={0.44} metalness={0.52} />
+      </mesh>
+      <mesh position={[0, 0.045, 0]}>
+        <cylinderGeometry args={[0.23, 0.24, 0.016, 24]} />
+        <meshStandardMaterial color={PALETTE.brass} metalness={0.88} roughness={0.26} />
+      </mesh>
+
+      {/* Core column */}
+      <mesh position={[0, height / 2, 0]} castShadow>
+        <cylinderGeometry args={[0.095, 0.11, height - 0.06, 20]} />
+        <meshStandardMaterial color="#241c17" roughness={0.55} metalness={0.3} />
+      </mesh>
+
+      {/* Sculptural vertical flutes wrapping the column */}
+      {fluteAngles.map((angle, i) => (
+        <mesh
+          key={i}
+          position={[
+            Math.cos(angle) * 0.102,
+            height / 2,
+            Math.sin(angle) * 0.102,
+          ]}
+        >
+          <cylinderGeometry args={[0.016, 0.018, height - 0.09, 8]} />
+          <meshStandardMaterial color="#2f251f" roughness={0.48} metalness={0.34} />
+        </mesh>
+      ))}
+    </group>
+  )
+}
+
+function getStatusColor(status: TableVisualStatus): string {
+  switch (status) {
+    case 'selected':
+      return PALETTE.tableSelected
+    case 'available':
+      return PALETTE.tableAvailable
+    case 'occupied':
+    case 'ineligible':
+      return PALETTE.tableOccupied
+  }
+}
+
+export interface TableUnitProps {
+  table: RestaurantTable
+  tableIndex: number
+  status: TableVisualStatus
+  inActiveZone: boolean
+  isBookable: boolean
+  isOccupied: boolean
+  partySize: PartySize
+  isSeatView: boolean
+  walnutMap: THREE.CanvasTexture
+  travertineMarbleMap: THREE.CanvasTexture
+  candleGlowMap: THREE.CanvasTexture
+  onSelect: (id: string) => void
+  onHoverChange: (id: string | null) => void
+}
+
+export function TableUnit({
+  table,
+  tableIndex,
+  status,
+  inActiveZone,
+  isBookable,
+  isOccupied,
+  partySize,
+  isSeatView,
+  walnutMap,
+  travertineMarbleMap,
+  candleGlowMap,
+  onSelect,
+  onHoverChange,
+}: TableUnitProps) {
+  const [hovered, setHovered] = useState(false)
+  const floorRingMatRef = useRef<THREE.MeshBasicMaterial>(null)
+  const floorRingMat2Ref = useRef<THREE.MeshBasicMaterial>(null)
+
+  useCursor(hovered && isBookable && !isSeatView)
+
+  const seats = useMemo(() => getTableSeats(table), [table])
+  const rectDims = useMemo(
+    () => (table.shape === 'rect' ? getRectTableDims(table.capacity) : null),
+    [table.shape, table.capacity],
+  )
+
+  const rectTopGeo = useMemo(
+    () =>
+      rectDims
+        ? createRoundedRectTabletopGeometry(
+            rectDims.width,
+            rectDims.depth,
+            rectDims.cornerRadius,
+            0.044,
+          )
+        : null,
+    [rectDims],
+  )
+
+  const rectBrassRimGeo = useMemo(
+    () =>
+      rectDims
+        ? createRoundedRectFloorRingGeometry(
+            rectDims.width + 0.022,
+            rectDims.depth + 0.022,
+            rectDims.cornerRadius + 0.01,
+            0.018,
+          )
+        : null,
+    [rectDims],
+  )
+
+  const rectFloorRingGeo = useMemo(
+    () =>
+      rectDims
+        ? createRoundedRectFloorRingGeometry(
+            rectDims.width - 0.1,
+            rectDims.depth - 0.1,
+            rectDims.cornerRadius,
+            0.032,
+          )
+        : null,
+    [rectDims],
+  )
+
+  useEffect(() => {
+    return () => {
+      rectTopGeo?.dispose()
+      rectBrassRimGeo?.dispose()
+      rectFloorRingGeo?.dispose()
+    }
+  }, [rectTopGeo, rectBrassRimGeo, rectFloorRingGeo])
+
+  const baseY = table.zone === 'vault' ? HALL_DIMENSIONS.vaultElevation : 0
+  const statusColor = getStatusColor(status)
+  const isMuted = status === 'occupied' || status === 'ineligible'
+  const candleLit = status === 'available' || status === 'selected'
+  const isVaultMarble = table.zone === 'vault'
+
+  // Breathing animation on the selected table's floor status ring(s)
+  useFrame(({ clock }) => {
+    let targetOpacity: number
+    if (status === 'selected') {
+      targetOpacity = 0.78 + Math.sin(clock.getElapsedTime() * 2.8) * 0.16
+    } else if (!inActiveZone) {
+      targetOpacity = 0.1
+    } else if (status === 'available') {
+      targetOpacity = hovered ? 0.86 : 0.28
+    } else {
+      targetOpacity = 0.15
+    }
+    if (floorRingMatRef.current) {
+      floorRingMatRef.current.opacity = targetOpacity
+    }
+    if (floorRingMat2Ref.current) {
+      floorRingMat2Ref.current.opacity = targetOpacity
+    }
+  })
+
+  const badgeText = isOccupied
+    ? 'RESERVED'
+    : !isTableEligibleForParty(table, partySize)
+      ? partySize > table.capacity
+        ? `MAX ${table.capacity} SEATS`
+        : `MIN ${table.minGuests} GUESTS`
+      : status === 'selected'
+        ? 'SELECTED'
+        : 'AVAILABLE'
+
+  const tooltipY = table.shape === 'counter' ? 1.72 : 1.56
+
+  return (
+    <group
+      position={[table.position[0], baseY, table.position[2]]}
+      rotation={[0, table.rotationY, 0]}
+      onClick={(e) => {
+        e.stopPropagation()
+        if (isSeatView) return
+        if (isBookable) {
+          onSelect(table.id)
+        }
+      }}
+      onPointerOver={(e) => {
+        e.stopPropagation()
+        if (isSeatView) return
+        setHovered(true)
+        onHoverChange(table.id)
+      }}
+      onPointerOut={(e) => {
+        e.stopPropagation()
+        setHovered(false)
+        onHoverChange(null)
+      }}
+    >
+      {/* === 1. REFINED NON-INTERSECTING FLOOR STATUS INDICATOR (y = +0.020 above floor/rugs) === */}
+      {table.shape === 'counter' ? (
+        <group position={[0, 0.02, 0.62]}>
+          {[-0.42, 0.42].map((sx) => (
+            <mesh key={sx} rotation={[-Math.PI / 2, 0, 0]} position={[sx, 0, 0]}>
+              <ringGeometry args={[0.23, 0.265, 32]} />
+              <meshBasicMaterial
+                ref={sx < 0 ? floorRingMatRef : floorRingMat2Ref}
+                color={statusColor}
+                transparent
+                opacity={0.28}
+                depthWrite={false}
+                polygonOffset
+                polygonOffsetFactor={-2}
+                polygonOffsetUnits={-2}
+              />
+            </mesh>
+          ))}
+        </group>
+      ) : table.shape === 'round' ? (
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]}>
+          {/* Tightly frames the sculpted pedestal cleanly inside all chair legs, above floor & rugs */}
+          <ringGeometry args={[0.41, 0.455, 48]} />
+          <meshBasicMaterial
+            ref={floorRingMatRef}
+            color={statusColor}
+            transparent
+            opacity={0.28}
+            depthWrite={false}
+            polygonOffset
+            polygonOffsetFactor={-2}
+            polygonOffsetUnits={-2}
+          />
+        </mesh>
+      ) : (
+        rectFloorRingGeo && (
+          <mesh geometry={rectFloorRingGeo} position={[0, 0.02, 0]}>
+            {/* Clean rounded-rect perimeter directly below tabletop, inside all chair legs */}
+            <meshBasicMaterial
+              ref={floorRingMatRef}
+              color={statusColor}
+              transparent
+              opacity={0.28}
+              depthWrite={false}
+              polygonOffset
+              polygonOffsetFactor={-2}
+              polygonOffsetUnits={-2}
+            />
+          </mesh>
+        )
+      )}
+
+      {/* === 2. TABLE STRUCTURE & FURNITURE === */}
+      {table.shape === 'counter' ? (
+        <group>
+          {/* Place settings atop the dark veined marble Chef's Counter */}
+          {seats.map((seat, idx) => (
+            <PlaceSetting
+              key={idx}
+              position={seat.settingPos}
+              rotationY={seat.settingRotY}
+              tableTopY={1.02}
+              withPlacemat
+            />
+          ))}
+          {/* Shared counter brass candle votive */}
+          <AnimatedCandle
+            position={[0, 1.022, -0.14]}
+            lit={candleLit}
+            boosted={status === 'selected' || (hovered && isBookable)}
+            phaseOffset={tableIndex * 1.7 + 0.5}
+            glowMap={candleGlowMap}
+          />
+          {/* Paired tall fine-dining bar stools with brass footrest */}
+          {seats.map((seat, idx) => (
+            <BarStool key={idx} position={seat.chairPos} muted={isMuted} />
+          ))}
+        </group>
+      ) : table.shape === 'round' ? (
+        <group>
+          <SculptedPedestal height={0.72} />
+
+          {/* Round beveled walnut tabletop */}
+          <mesh position={[0, 0.745, 0]} castShadow receiveShadow>
+            <cylinderGeometry args={[0.54, 0.525, 0.048, 36]} />
+            <meshStandardMaterial
+              map={walnutMap}
+              color={isMuted ? '#9c8b7e' : '#ffffff'}
+              roughness={0.36}
+              metalness={0.08}
+            />
+          </mesh>
+
+          {/* Thin brushed brass tabletop edge trim */}
+          <mesh position={[0, 0.746, 0]} rotation={[Math.PI / 2, 0, 0]}>
+            <torusGeometry args={[0.542, 0.012, 10, 44]} />
+            <meshStandardMaterial
+              color={status === 'selected' ? PALETTE.tableSelected : PALETTE.brass}
+              metalness={0.86}
+              roughness={0.26}
+            />
+          </mesh>
+
+          {/* Guest place settings & sculpted chairs */}
+          {seats.map((seat, idx) => (
+            <group key={idx}>
+              <PlaceSetting
+                position={seat.settingPos}
+                rotationY={seat.settingRotY}
+                tableTopY={0.77}
+              />
+              <DiningChair
+                position={seat.chairPos}
+                rotationY={seat.chairRotY}
+                muted={isMuted}
+              />
+            </group>
+          ))}
+
+          {/* Centerpiece candle or subtle brass Reserved tent */}
+          <AnimatedCandle
+            position={[0, 0.77, 0]}
+            lit={candleLit}
+            boosted={status === 'selected' || (hovered && isBookable)}
+            phaseOffset={tableIndex * 2.1}
+            glowMap={candleGlowMap}
+          />
+          {isOccupied && (
+            <mesh position={[0.12, 0.79, 0.05]} rotation={[0, 0.4, 0]}>
+              <boxGeometry args={[0.08, 0.042, 0.035]} />
+              <meshStandardMaterial color={PALETTE.brass} metalness={0.82} roughness={0.32} />
+            </mesh>
+          )}
+        </group>
+      ) : (
+        <group>
+          {/* Twin sculptural fluted pedestals */}
+          {(table.capacity >= 6 ? [-0.66, 0.66] : [-0.36, 0.36]).map((offset) => {
+            const pos: [number, number, number] =
+              table.capacity >= 6 ? [0, 0, offset] : [offset, 0, 0]
+            return <SculptedPedestal key={offset} position={pos} height={0.72} />
+          })}
+
+          {/* Rounded-corner walnut or honed beige-travertine marble tabletop */}
+          {rectTopGeo && (
+            <mesh geometry={rectTopGeo} position={[0, 0.745, 0]} castShadow receiveShadow>
+              <meshStandardMaterial
+                map={isVaultMarble ? travertineMarbleMap : walnutMap}
+                color={isMuted ? '#9c8b7e' : '#ffffff'}
+                roughness={isVaultMarble ? 0.28 : 0.36}
+                metalness={isVaultMarble ? 0.1 : 0.08}
+              />
+            </mesh>
+          )}
+
+          {/* Brushed brass perimeter edge highlight */}
+          {rectBrassRimGeo && (
+            <mesh geometry={rectBrassRimGeo} position={[0, 0.768, 0]}>
+              <meshStandardMaterial
+                color={status === 'selected' ? PALETTE.tableSelected : PALETTE.brass}
+                metalness={0.86}
+                roughness={0.26}
+              />
+            </mesh>
+          )}
+
+          {/* Guest place settings & sculpted chairs */}
+          {seats.map((seat, idx) => (
+            <group key={idx}>
+              <PlaceSetting
+                position={seat.settingPos}
+                rotationY={seat.settingRotY}
+                tableTopY={0.774}
+              />
+              <DiningChair
+                position={seat.chairPos}
+                rotationY={seat.chairRotY}
+                muted={isMuted}
+              />
+            </group>
+          ))}
+
+          {/* Candles (single for 4-top, twin centerpiece candles for 6-top/8-top vault tables) */}
+          {table.capacity >= 6 ? (
+            <>
+              <AnimatedCandle
+                position={[0, 0.774, -0.45]}
+                lit={candleLit}
+                boosted={status === 'selected' || (hovered && isBookable)}
+                phaseOffset={tableIndex * 1.9 + 0.3}
+                glowMap={candleGlowMap}
+              />
+              <AnimatedCandle
+                position={[0, 0.774, 0.45]}
+                lit={candleLit}
+                boosted={status === 'selected' || (hovered && isBookable)}
+                phaseOffset={tableIndex * 1.9 + 2.4}
+                glowMap={candleGlowMap}
+              />
+            </>
+          ) : (
+            <AnimatedCandle
+              position={[0, 0.774, 0]}
+              lit={candleLit}
+              boosted={status === 'selected' || (hovered && isBookable)}
+              phaseOffset={tableIndex * 2.3}
+              glowMap={candleGlowMap}
+            />
+          )}
+
+          {isOccupied && (
+            <mesh position={[0.14, 0.794, 0.08]} rotation={[0, -0.35, 0]}>
+              <boxGeometry args={[0.085, 0.042, 0.036]} />
+              <meshStandardMaterial color={PALETTE.brass} metalness={0.82} roughness={0.32} />
+            </mesh>
+          )}
+        </group>
+      )}
+
+      {/* === 3. FLOATING 3D GLASSMORPHIC HOVER TOOLTIP === */}
+      {hovered && !isSeatView && (
+        <Html
+          position={[0, tooltipY, 0]}
+          center
+          distanceFactor={12}
+          zIndexRange={[30, 0]}
+          style={{ pointerEvents: 'none' }}
+        >
+          <div className="w-[232px] select-none rounded-xl border border-[#C8A26A]/35 bg-[#14110F]/92 px-3.5 py-2.5 text-left shadow-[0_14px_40px_rgba(0,0,0,0.75)] backdrop-blur-md">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[10px] font-medium tracking-[0.16em] text-[#F4EFEA]">
+                {table.id} · {ZONE_DISPLAY_NAMES[table.zone]}
+              </span>
+            </div>
+
+            <div className="mt-1.5 flex items-center justify-between gap-2">
+              <span className="font-mono text-[10px] tracking-[0.12em] text-[#C9BEB0]">
+                {table.capacity} GUESTS
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 font-mono text-[9px] tracking-[0.14em] ${
+                  status === 'selected'
+                    ? 'bg-[#FFF1D6] font-medium text-[#0E0C0B]'
+                    : isBookable
+                      ? 'border border-[#C8A26A]/55 bg-[#C8A26A]/20 text-[#FFF1D6]'
+                      : 'border border-[#4A3F3A] bg-[#2A2420]/90 text-[#9b8f85]'
+                }`}
+              >
+                {badgeText}
+              </span>
+            </div>
+
+            <p className="mt-2 font-serif text-[13px] italic leading-snug text-[#D8CEC2]">
+              {table.viewNote}
+            </p>
+          </div>
+        </Html>
+      )}
+    </group>
+  )
+}
+
+/**
+ * Renders all 12 fine-dining TableUnits with shared procedural textures and a single
+ * dynamic warm accent light illuminating the currently hovered or selected table.
+ */
+export function TablesLayer() {
+  const {
+    timeSlot,
+    partySize,
+    activeZone,
+    selectedTableId,
+    hoveredTableId,
+    isSeatView,
+    selectTable,
+    setHoveredTableId,
+  } = useBookingStore()
+
+  const maxAnisotropy = useThree((s) => s.gl.capabilities.getMaxAnisotropy())
+  const walnutMap = useMemo(
+    () => createWalnutTableTexture(maxAnisotropy),
+    [maxAnisotropy],
+  )
+  const travertineMarbleMap = useMemo(
+    () => createTravertineMarbleTexture(maxAnisotropy),
+    [maxAnisotropy],
+  )
+  const candleGlowMap = useMemo(() => createCandleGlowTexture(), [])
+
+  useEffect(() => {
+    return () => {
+      walnutMap.dispose()
+      travertineMarbleMap.dispose()
+      candleGlowMap.dispose()
+    }
+  }, [walnutMap, travertineMarbleMap, candleGlowMap])
+
+  const focusLightRef = useRef<THREE.PointLight>(null)
+  const focusPosRef = useRef(new THREE.Vector3(0, 2.2, 0))
+
+  const highlightedId = selectedTableId ?? hoveredTableId
+  const highlightedTable = highlightedId
+    ? TABLES.find((t) => t.id === highlightedId) ?? null
+    : null
+
+  useFrame((_, delta) => {
+    const light = focusLightRef.current
+    if (!light) return
+    const t = 1 - Math.exp(-6 * Math.min(delta, 0.1))
+
+    if (highlightedTable) {
+      const baseY =
+        highlightedTable.zone === 'vault' ? HALL_DIMENSIONS.vaultElevation : 0
+      focusPosRef.current.set(
+        highlightedTable.position[0],
+        baseY + 2.05,
+        highlightedTable.position[2],
+      )
+      light.position.lerp(focusPosRef.current, t)
+      const targetIntensity = selectedTableId ? 14 : 7.5
+      light.intensity = THREE.MathUtils.lerp(light.intensity, targetIntensity, t)
+    } else {
+      light.intensity = THREE.MathUtils.lerp(light.intensity, 0, t)
+    }
+  })
+
+  return (
+    <group name="vesper-tables">
+      {/* Single dynamic warm overhead highlight light for active/hovered table */}
+      <pointLight
+        ref={focusLightRef}
+        position={[0, 2.2, 0]}
+        intensity={0}
+        distance={5.5}
+        decay={2}
+        color="#FFD6A0"
+      />
+
+      {TABLES.map((table, idx) => {
+        const inActiveZone = activeZone === 'all' || table.zone === activeZone
+        const bookable = isTableBookable(table, timeSlot, partySize)
+        const isOccupied = table.availability[timeSlot] === 'occupied'
+
+        let status: TableVisualStatus
+        if (selectedTableId === table.id) {
+          status = 'selected'
+        } else if (isOccupied) {
+          status = 'occupied'
+        } else if (bookable) {
+          status = 'available'
+        } else {
+          status = 'ineligible'
+        }
+
+        return (
+          <TableUnit
+            key={table.id}
+            table={table}
+            tableIndex={idx}
+            status={status}
+            inActiveZone={inActiveZone}
+            isBookable={bookable}
+            isOccupied={isOccupied}
+            partySize={partySize}
+            isSeatView={isSeatView}
+            walnutMap={walnutMap}
+            travertineMarbleMap={travertineMarbleMap}
+            candleGlowMap={candleGlowMap}
+            onSelect={selectTable}
+            onHoverChange={setHoveredTableId}
+          />
+        )
+      })}
+    </group>
+  )
+}
