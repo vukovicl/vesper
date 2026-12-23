@@ -1,5 +1,4 @@
 import { Crosshair, QrCode, Trash2, X } from 'lucide-react'
-import { useEffect } from 'react'
 import { ZONE_DISPLAY_NAMES } from '../data/tables.ts'
 import { useBookingStore } from '../store/useBookingStore.ts'
 
@@ -27,25 +26,13 @@ export function MyBookingsDrawer() {
     cancelReservation,
   } = useBookingStore()
 
-  useEffect(() => {
-    if (!isMyBookingsOpen) return
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation()
-        closeMyBookings()
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown, true)
-    return () => window.removeEventListener('keydown', handleKeyDown, true)
-  }, [isMyBookingsOpen, closeMyBookings])
-
   return (
     <div
       role="dialog"
       aria-modal="false"
       aria-label="My saved reservations"
       aria-hidden={!isMyBookingsOpen}
-      className={`fixed inset-y-0 right-0 z-40 flex w-full max-w-[440px] flex-col border-l border-[#C8A26A]/22 bg-[#120F0E]/95 shadow-[-24px_0_72px_rgba(0,0,0,0.75)] backdrop-blur-xl transition-transform duration-300 ease-out ${
+      className={`fixed inset-y-0 right-0 z-50 flex w-full max-w-[440px] flex-col border-l border-[#C8A26A]/22 bg-[#120F0E]/95 shadow-[-24px_0_72px_rgba(0,0,0,0.75)] backdrop-blur-xl transition-transform duration-300 ease-out ${
         isMyBookingsOpen
           ? 'pointer-events-auto translate-x-0'
           : 'pointer-events-none translate-x-full'

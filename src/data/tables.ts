@@ -1,4 +1,5 @@
 import type {
+  GuestFilter,
   PartySize,
   RestaurantTable,
   TimeSlot,
@@ -16,6 +17,8 @@ export const HALL_DIMENSIONS = {
 export const TIME_SLOTS: readonly TimeSlot[] = ['18:00', '19:30', '21:00', '22:15']
 
 export const PARTY_SIZES: readonly PartySize[] = [2, 4, 6, 8]
+
+export const GUEST_FILTER_OPTIONS: readonly GuestFilter[] = ['all', 2, 4, 6, 8]
 
 export const ZONE_DISPLAY_NAMES: Record<ZoneId, string> = {
   window: 'WINDOW ALCOVE',

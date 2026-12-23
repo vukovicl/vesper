@@ -1,6 +1,6 @@
 import { TABLES, TIME_SLOTS, ZONE_DISPLAY_NAMES } from '../data/tables.ts'
 import type {
-  PartySize,
+  GuestFilter,
   RestaurantTable,
   TableAvailabilityStatus,
   TimeSlot,
@@ -18,7 +18,6 @@ function deterministicScore(seed: string): number {
     hash ^= seed.charCodeAt(i)
     hash = Math.imul(hash, 0x01000193)
   }
-  // Extra avalanche mixing for strong uniformity across similar date strings
   hash ^= hash >>> 16
   hash = Math.imul(hash, 0x85ebca6b)
   hash ^= hash >>> 13
@@ -36,10 +35,6 @@ function getOccupiedQuota(timeSlot: TimeSlot): number {
   return timeSlot === '19:30' || timeSlot === '21:00' ? 4 : 3
 }
 
-/**
- * Returns the deterministic set of table IDs occupied for a given (date, timeSlot).
- * Identical inputs always yield the exact same floorplan state across renders.
- */
 function getDeterministicallyOccupiedIds(
   date: string,
   timeSlot: TimeSlot,
@@ -55,16 +50,14 @@ function getDeterministicallyOccupiedIds(
 
 /**
  * Pure deterministic availability engine for VESPER.
- * Returns:
- * - 'occupied': booked either by deterministic schedule or user's localStorage reservation
- * - 'incompatible': physically free, but does not fit the requested guest count
- * - 'available': free and compatible with the requested party size
+ * When guests === 'all', capacity incompatibility checks are skipped so every non-occupied
+ * table across all 4 dining zones shows as 'available'.
  */
 export function getTableStatus(
   table: RestaurantTable,
   date: string,
   timeSlot: TimeSlot,
-  guests: PartySize,
+  guests: GuestFilter,
   userReservations: readonly UserReservation[],
 ): TableAvailabilityStatus {
   const hasUserBooking = userReservations.some(
@@ -82,17 +75,39 @@ export function getTableStatus(
     return 'occupied'
   }
 
-  if (guests < table.minGuests || guests > table.capacity) {
+  if (guests !== 'all' && (guests < table.minGuests || guests > table.capacity)) {
     return 'incompatible'
   }
 
   return 'available'
 }
 
+/**
+ * Returns the ordered list of available tables matching the current filter
+ * (order: T01 -> ... -> T08 -> C01 -> C02 -> V01 -> V02) for Left/Right table stepping.
+ */
+export function getNavigableAvailableTables(
+  date: string,
+  timeSlot: TimeSlot,
+  guests: GuestFilter,
+  activeZone: ZoneFilter,
+  userReservations: readonly UserReservation[],
+): RestaurantTable[] {
+  return TABLES.filter((table) => {
+    if (activeZone !== 'all' && table.zone !== activeZone) {
+      return false
+    }
+    return (
+      getTableStatus(table, date, timeSlot, guests, userReservations) ===
+      'available'
+    )
+  })
+}
+
 export function getZoneAvailableCounts(
   date: string,
   timeSlot: TimeSlot,
-  guests: PartySize,
+  guests: GuestFilter,
   userReservations: readonly UserReservation[],
 ): Record<ZoneFilter, number> {
   const counts: Record<ZoneFilter, number> = {
@@ -104,7 +119,10 @@ export function getZoneAvailableCounts(
   }
 
   for (const table of TABLES) {
-    if (getTableStatus(table, date, timeSlot, guests, userReservations) === 'available') {
+    if (
+      getTableStatus(table, date, timeSlot, guests, userReservations) ===
+      'available'
+    ) {
       counts.all += 1
       counts[table.zone] += 1
     }
@@ -127,21 +145,16 @@ export type SmartRecoverySuggestion =
       cta: string
     }
 
-/**
- * When the active filter yields 0 available tables, finds the best 1-click alternative
- * (first checking another zone at the same time, then checking another time slot).
- */
 export function getSmartSuggestion(
   activeZone: ZoneFilter,
   date: string,
   timeSlot: TimeSlot,
-  guests: PartySize,
+  guests: GuestFilter,
   userReservations: readonly UserReservation[],
 ): SmartRecoverySuggestion | null {
   const counts = getZoneAvailableCounts(date, timeSlot, guests, userReservations)
   if (counts[activeZone] > 0) return null
 
-  // 1. Check if another dining zone has availability for this party & time
   if (activeZone !== 'all') {
     const zoneOrder: ZoneId[] = ['vault', 'main', 'window', 'counter']
     let bestZone: ZoneId | null = null
@@ -158,13 +171,15 @@ export function getSmartSuggestion(
       return {
         kind: 'zone',
         targetZone: bestZone,
-        message: `NO ${currentName} TABLES FOR ${guests}`,
+        message:
+          guests === 'all'
+            ? `NO ${currentName} TABLES AT ${timeSlot}`
+            : `NO ${currentName} TABLES FOR ${guests}`,
         cta: `VIEW ${targetName}`,
       }
     }
   }
 
-  // 2. Otherwise check other seating times on the same date
   for (const altSlot of TIME_SLOTS) {
     if (altSlot === timeSlot) continue
     const altCounts = getZoneAvailableCounts(date, altSlot, guests, userReservations)

@@ -3,14 +3,30 @@ import { TABLES } from '../data/tables.ts'
 import type {
   AmbienceMode,
   CameraMode,
+  GuestFilter,
+  PairingOptionId,
   PartySize,
+  TastingMenuId,
   TimeSlot,
   UserReservation,
   ZoneFilter,
 } from '../types/reservation.ts'
-import { getTableStatus } from '../utils/availability.ts'
+import {
+  getNavigableAvailableTables,
+  getTableStatus,
+} from '../utils/availability.ts'
+import {
+  alignToFloorPlanSmooth,
+  getFloorPlanAnchorY,
+} from '../utils/scrollController.ts'
 
 const RESERVATIONS_STORAGE_KEY = 'vesper_reservations_v1'
+
+/**
+ * High-frequency mutable scroll progress ref (0 = Hero top, 1 = 3D Floor Plan)
+ * read directly by CameraRig in useFrame at 60 FPS without triggering React re-renders.
+ */
+export const heroTransitionRef = { current: 0 }
 
 export interface ToastNotification {
   id: number
@@ -20,17 +36,27 @@ export interface ToastNotification {
 export interface BookingState {
   date: string
   timeSlot: TimeSlot
-  partySize: PartySize
+  partySize: GuestFilter
   activeZone: ZoneFilter
   selectedTableId: string | null
   /** Optional non-selectable table ID focused in 3D from My Bookings */
   focusedTableId: string | null
   hoveredTableId: string | null
+  /** Optional menu pre-selected from the Tasting Menus section below the 3D floor plan */
+  preselectedMenuId: TastingMenuId | null
+  /** Optional beverage pairing pre-selected from the Tasting Menus dossier */
+  preselectedPairingId: PairingOptionId | null
   ambienceMode: AmbienceMode
   hasManualAmbienceOverride: boolean
   cameraMode: CameraMode
   /** Convenience flag synced with cameraMode === 'pov' */
   isSeatView: boolean
+  /** Browse Mode (false: native page scroll) vs Interactive 3D Mode (true: full OrbitControls + scroll lock) */
+  is3DActive: boolean
+  /** True only while user is viewing the active 3D floor plan (not Hero or lower sections) */
+  isFloorPlanVisible: boolean
+  /** Quantized hero scroll progress (0..1) for smooth HUD fades without per-pixel churn */
+  heroTransition: number
   /** Monotonic counter incremented when a programmatic camera transition is requested */
   cameraRequestId: number
   /** Monotonic counter incremented when date/time/party/zone/reservations change */
@@ -50,10 +76,13 @@ export interface BookingState {
 export interface BookingActions {
   setDate: (date: string) => void
   setTimeSlot: (timeSlot: TimeSlot) => void
-  setPartySize: (partySize: PartySize) => void
+  setPartySize: (partySize: GuestFilter) => void
   setActiveZone: (zone: ZoneFilter) => void
   selectTable: (tableId: string | null) => void
+  stepSelectedTable: (direction: 1 | -1) => void
   setHoveredTableId: (tableId: string | null) => void
+  hoverTable: (tableId: string) => void
+  scheduleUnhoverTable: (tableId: string) => void
   setAmbienceMode: (mode: AmbienceMode) => void
   toggleAmbienceMode: () => void
   setCameraMode: (mode: CameraMode) => void
@@ -61,6 +90,15 @@ export interface BookingActions {
   exitSeatView: () => void
   backToFloorPlan: () => void
   resetView: () => void
+  enter3DMode: (options?: {
+    zone?: ZoneFilter
+    menuId?: TastingMenuId | null
+    pairingId?: PairingOptionId | null
+    skipScrollAlign?: boolean
+  }) => void
+  exit3DMode: () => void
+  setFloorPlanVisible: (visible: boolean) => void
+  setHeroTransition: (progress: number) => void
   openBookingDrawer: () => void
   closeBookingDrawer: () => void
   confirmReservation: (reservation: UserReservation) => void
@@ -121,21 +159,40 @@ function getSuggestedAmbience(slot: TimeSlot): AmbienceMode {
   return slot === '18:00' ? 'golden-hour' : 'candlelight'
 }
 
+export function getFloorPlanScrollTargetY(): number {
+  return getFloorPlanAnchorY()
+}
+
 let toastTimer: number | null = null
+let hoverClearTimer: number | null = null
 let nextToastId = 1
+
+const HOVER_GRACE_MS = 65
+
+function cancelPendingUnhover(): void {
+  if (hoverClearTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(hoverClearTimer)
+    hoverClearTimer = null
+  }
+}
 
 let state: BookingState = {
   date: getDefaultDateString(),
   timeSlot: '19:30',
-  partySize: 2,
+  partySize: 'all',
   activeZone: 'all',
   selectedTableId: null,
   focusedTableId: null,
   hoveredTableId: null,
+  preselectedMenuId: null,
+  preselectedPairingId: null,
   ambienceMode: 'candlelight',
   hasManualAmbienceOverride: false,
   cameraMode: 'overview',
   isSeatView: false,
+  is3DActive: false,
+  isFloorPlanVisible: false,
+  heroTransition: 0,
   cameraRequestId: 0,
   filterChangeTick: 0,
   userReservations: loadStoredReservations(),
@@ -179,6 +236,10 @@ function scheduleToast(message: string): ToastNotification {
   return notification
 }
 
+function alignScrollToFloorPlan(): void {
+  alignToFloorPlanSmooth()
+}
+
 /**
  * Validates the currently selected table against updated filter params.
  * If invalid, exits Seat POV / Table Focus & closes Booking Drawer with a subtle toast.
@@ -186,7 +247,7 @@ function scheduleToast(message: string): ToastNotification {
 function guardSelectionAfterFilterChange(
   nextDate: string,
   nextTimeSlot: TimeSlot,
-  nextPartySize: PartySize,
+  nextPartySize: GuestFilter,
   nextReservations: UserReservation[],
 ): Pick<
   BookingState,
@@ -230,8 +291,10 @@ function guardSelectionAfterFilterChange(
     }
   }
 
+  const guestDesc =
+    nextPartySize === 'all' ? 'this seating' : `${nextPartySize} guests`
   const toast = scheduleToast(
-    `${state.selectedTableId} is unavailable for ${nextPartySize} guests at ${nextTimeSlot} — showing available tables`,
+    `${state.selectedTableId} is unavailable for ${guestDesc} at ${nextTimeSlot} — showing available tables`,
   )
 
   return {
@@ -253,8 +316,12 @@ export const bookingActions: BookingActions = {
       state.partySize,
       state.userReservations,
     )
+    if (!state.is3DActive && heroTransitionRef.current > 0.72) {
+      alignScrollToFloorPlan()
+    }
     updateState({
       date,
+      is3DActive: state.is3DActive || heroTransitionRef.current > 0.72,
       filterChangeTick: state.filterChangeTick + 1,
       ...guarded,
     })
@@ -271,10 +338,14 @@ export const bookingActions: BookingActions = {
     const nextAmbience = state.hasManualAmbienceOverride
       ? state.ambienceMode
       : getSuggestedAmbience(timeSlot)
+    if (!state.is3DActive && heroTransitionRef.current > 0.72) {
+      alignScrollToFloorPlan()
+    }
 
     updateState({
       timeSlot,
       ambienceMode: nextAmbience,
+      is3DActive: state.is3DActive || heroTransitionRef.current > 0.72,
       filterChangeTick: state.filterChangeTick + 1,
       ...guarded,
     })
@@ -288,16 +359,24 @@ export const bookingActions: BookingActions = {
       partySize,
       state.userReservations,
     )
+    if (!state.is3DActive && heroTransitionRef.current > 0.72) {
+      alignScrollToFloorPlan()
+    }
     updateState({
       partySize,
+      is3DActive: state.is3DActive || heroTransitionRef.current > 0.72,
       filterChangeTick: state.filterChangeTick + 1,
       ...guarded,
     })
   },
 
   setActiveZone(activeZone) {
+    if (!state.is3DActive) {
+      alignScrollToFloorPlan()
+    }
     updateState({
       activeZone,
+      is3DActive: true,
       selectedTableId: null,
       focusedTableId: null,
       hoveredTableId: null,
@@ -341,12 +420,20 @@ export const bookingActions: BookingActions = {
       return
     }
 
+    if (!state.is3DActive) {
+      alignScrollToFloorPlan()
+    }
+
+    cancelPendingUnhover()
+
     const nextZone =
       state.activeZone !== 'all' && state.activeZone !== table.zone
         ? table.zone
         : state.activeZone
 
+    // 1-click activation: activates 3D mode AND selects + focuses the table simultaneously
     updateState({
+      is3DActive: true,
       activeZone: nextZone,
       selectedTableId: tableId,
       focusedTableId: null,
@@ -358,9 +445,81 @@ export const bookingActions: BookingActions = {
     })
   },
 
+  stepSelectedTable(direction) {
+    if (!state.selectedTableId || state.isBookingDrawerOpen || state.isMyBookingsOpen) {
+      return
+    }
+    const list = getNavigableAvailableTables(
+      state.date,
+      state.timeSlot,
+      state.partySize,
+      state.activeZone,
+      state.userReservations,
+    )
+    if (list.length <= 1) return
+
+    const currentIdx = list.findIndex((t) => t.id === state.selectedTableId)
+    const baseIdx = currentIdx === -1 ? 0 : currentIdx
+    const nextIdx = (baseIdx + direction + list.length) % list.length
+    const nextTable = list[nextIdx]
+
+    cancelPendingUnhover()
+
+    // Preserve Seat POV mode if guest is already seated, otherwise stay in 3/4 Table Focus
+    const nextCameraMode: CameraMode =
+      state.cameraMode === 'pov' ? 'pov' : 'table-focus'
+
+    updateState({
+      is3DActive: true,
+      selectedTableId: nextTable.id,
+      focusedTableId: null,
+      hoveredTableId: null,
+      cameraMode: nextCameraMode,
+      cameraRequestId: state.cameraRequestId + 1,
+    })
+  },
+
   setHoveredTableId(hoveredTableId) {
+    cancelPendingUnhover()
+    if (hoveredTableId === null && typeof document !== 'undefined') {
+      document.body.style.cursor = 'auto'
+    }
     if (state.hoveredTableId === hoveredTableId) return
     updateState({ hoveredTableId })
+  },
+
+  hoverTable(tableId) {
+    cancelPendingUnhover()
+    if (
+      !state.isFloorPlanVisible ||
+      state.selectedTableId !== null ||
+      state.isSeatView ||
+      state.isBookingDrawerOpen ||
+      state.isMyBookingsOpen
+    ) {
+      if (state.hoveredTableId !== null) {
+        updateState({ hoveredTableId: null })
+      }
+      return
+    }
+    if (state.hoveredTableId === tableId) return
+    updateState({ hoveredTableId: tableId })
+  },
+
+  scheduleUnhoverTable(tableId) {
+    cancelPendingUnhover()
+    if (typeof window === 'undefined') {
+      if (state.hoveredTableId === tableId) {
+        updateState({ hoveredTableId: null })
+      }
+      return
+    }
+    hoverClearTimer = window.setTimeout(() => {
+      hoverClearTimer = null
+      if (state.hoveredTableId === tableId) {
+        updateState({ hoveredTableId: null })
+      }
+    }, HOVER_GRACE_MS)
   },
 
   setAmbienceMode(ambienceMode) {
@@ -387,7 +546,9 @@ export const bookingActions: BookingActions = {
 
   enterSeatView() {
     if (!state.selectedTableId) return
+    cancelPendingUnhover()
     updateState({
+      is3DActive: true,
       cameraMode: 'pov',
       hoveredTableId: null,
       isBookingDrawerOpen: false,
@@ -436,10 +597,92 @@ export const bookingActions: BookingActions = {
     })
   },
 
+  enter3DMode(options) {
+    if (!options?.skipScrollAlign) {
+      alignScrollToFloorPlan()
+    }
+    const nextZone = options?.zone ?? state.activeZone
+    const nextMenuId =
+      options?.menuId !== undefined ? options.menuId : state.preselectedMenuId
+    const nextPairingId =
+      options?.pairingId !== undefined
+        ? options.pairingId
+        : state.preselectedPairingId
+    const shouldMoveCamera = options?.zone !== undefined || !options?.skipScrollAlign
+
+    updateState({
+      is3DActive: true,
+      isFloorPlanVisible: true,
+      activeZone: nextZone,
+      preselectedMenuId: nextMenuId,
+      preselectedPairingId: nextPairingId,
+      selectedTableId: options?.zone ? null : state.selectedTableId,
+      focusedTableId: null,
+      isMyBookingsOpen: false,
+      cameraMode: options?.zone ? 'overview' : state.cameraMode,
+      cameraRequestId: shouldMoveCamera
+        ? state.cameraRequestId + 1
+        : state.cameraRequestId,
+      filterChangeTick: options?.zone
+        ? state.filterChangeTick + 1
+        : state.filterChangeTick,
+    })
+  },
+
+  exit3DMode() {
+    if (!state.is3DActive) return
+    cancelPendingUnhover()
+    updateState({
+      is3DActive: false,
+      selectedTableId: null,
+      focusedTableId: null,
+      hoveredTableId: null,
+      isBookingDrawerOpen: false,
+      activePassReservationId: null,
+      cameraMode: 'overview',
+    })
+  },
+
+  setFloorPlanVisible(visible) {
+    if (!visible) {
+      cancelPendingUnhover()
+      if (typeof document !== 'undefined') {
+        document.body.style.cursor = 'auto'
+      }
+      if (!state.isFloorPlanVisible && state.hoveredTableId === null) {
+        return
+      }
+      updateState({
+        isFloorPlanVisible: false,
+        hoveredTableId: null,
+      })
+      return
+    }
+    if (state.isFloorPlanVisible) return
+    updateState({ isFloorPlanVisible: true })
+  },
+
+  setHeroTransition(progress) {
+    const clamped = Math.max(0, Math.min(1, progress))
+    heroTransitionRef.current = clamped
+    // Quantize to 0.02 steps (plus exact 0 and 1 endpoints) to keep React HUD ultra-smooth without churn
+    const quantized =
+      clamped <= 0.005
+        ? 0
+        : clamped >= 0.995
+          ? 1
+          : Math.round(clamped * 50) / 50
+    if (quantized !== state.heroTransition) {
+      updateState({ heroTransition: quantized })
+    }
+  },
+
   openBookingDrawer() {
     if (!state.selectedTableId) return
+    cancelPendingUnhover()
     const exitingPov = state.cameraMode === 'pov'
     updateState({
+      is3DActive: true,
       isBookingDrawerOpen: true,
       activePassReservationId: null,
       isMyBookingsOpen: false,
@@ -461,12 +704,12 @@ export const bookingActions: BookingActions = {
   confirmReservation(reservation) {
     const nextReservations = [reservation, ...state.userReservations]
     persistReservations(nextReservations)
-    // Clear selectedTableId so the 3D table immediately flips to 'occupied' with its Reserved tent,
-    // while keeping focusedTableId so the camera stays gracefully framed on that table until user returns.
     updateState({
       userReservations: nextReservations,
       selectedTableId: null,
       focusedTableId: reservation.tableId,
+      preselectedMenuId: null,
+      preselectedPairingId: null,
       isBookingDrawerOpen: true,
       activePassReservationId: reservation.id,
       filterChangeTick: state.filterChangeTick + 1,
@@ -485,6 +728,7 @@ export const bookingActions: BookingActions = {
   },
 
   openMyBookings() {
+    cancelPendingUnhover()
     const exitingPov = state.cameraMode === 'pov'
     updateState({
       isMyBookingsOpen: true,
@@ -513,17 +757,28 @@ export const bookingActions: BookingActions = {
   },
 
   focusReservationIn3D(reservation) {
+    alignScrollToFloorPlan()
+    cancelPendingUnhover()
     const nextAmbience = state.hasManualAmbienceOverride
       ? state.ambienceMode
       : getSuggestedAmbience(reservation.timeSlot)
+    const matchingFilter: GuestFilter =
+      reservation.partySize === 2 ||
+      reservation.partySize === 4 ||
+      reservation.partySize === 6 ||
+      reservation.partySize === 8
+        ? (reservation.partySize as PartySize)
+        : 'all'
     updateState({
+      is3DActive: true,
       date: reservation.date,
       timeSlot: reservation.timeSlot,
-      partySize: reservation.partySize,
+      partySize: matchingFilter,
       activeZone: reservation.zone,
       ambienceMode: nextAmbience,
       selectedTableId: null,
       focusedTableId: reservation.tableId,
+      hoveredTableId: null,
       isMyBookingsOpen: false,
       isBookingDrawerOpen: false,
       activePassReservationId: null,

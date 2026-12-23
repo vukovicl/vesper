@@ -236,7 +236,7 @@ export function ReservationPass({
             Present at the host desk upon arrival
           </p>
           <p className="mt-0.5 font-mono text-[9px] tracking-[0.16em] text-[#C8A26A]/75">
-            VESPER · ZAGREB · NO PREPAYMENT REQUIRED
+            VESPER · MILAN · NO PREPAYMENT REQUIRED
           </p>
         </div>
       </div>

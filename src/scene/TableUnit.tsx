@@ -8,9 +8,13 @@ import {
   TABLES,
   ZONE_DISPLAY_NAMES,
 } from '../data/tables.ts'
-import { useBookingStore } from '../store/useBookingStore.ts'
+import {
+  heroTransitionRef,
+  useBookingStore,
+} from '../store/useBookingStore.ts'
 import type {
   AmbienceMode,
+  GuestFilter,
   PartySize,
   RestaurantTable,
   TableVisualStatus,
@@ -669,6 +673,8 @@ function SculptedPedestal({
   )
 }
 
+const NOOP_RAYCAST: THREE.Object3D['raycast'] = () => {}
+
 function getStatusColor(status: TableVisualStatus): string {
   switch (status) {
     case 'selected':
@@ -688,15 +694,21 @@ export interface TableUnitProps {
   inActiveZone: boolean
   isBookable: boolean
   isOccupied: boolean
-  partySize: PartySize
+  isHovered: boolean
+  isFloorPlanVisible: boolean
+  isHoverSuppressed: boolean
+  partySize: GuestFilter
   ambienceMode: AmbienceMode
   filterChangeTick: number
+  is3DActive: boolean
   isSeatView: boolean
   walnutMap: THREE.CanvasTexture
   travertineMarbleMap: THREE.CanvasTexture
   candleGlowMap: THREE.CanvasTexture
   onSelect: (id: string) => void
-  onHoverChange: (id: string | null) => void
+  onActivate3D: () => void
+  onHoverEnter: (id: string) => void
+  onHoverLeave: (id: string) => void
 }
 
 export function TableUnit({
@@ -706,23 +718,39 @@ export function TableUnit({
   inActiveZone,
   isBookable,
   isOccupied,
+  isHovered,
+  isFloorPlanVisible,
+  isHoverSuppressed,
   partySize,
   ambienceMode,
   filterChangeTick,
+  is3DActive,
   isSeatView,
   walnutMap,
   travertineMarbleMap,
   candleGlowMap,
   onSelect,
-  onHoverChange,
+  onActivate3D,
+  onHoverEnter,
+  onHoverLeave,
 }: TableUnitProps) {
-  const [hovered, setHovered] = useState(false)
+  const visualsGroupRef = useRef<THREE.Group>(null)
   const floorRingMatRef = useRef<THREE.MeshBasicMaterial>(null)
   const floorRingMat2Ref = useRef<THREE.MeshBasicMaterial>(null)
   const ringOpacityRef = useRef(0.3)
   const pulseRef = useRef(0)
 
-  useCursor(hovered && isBookable && !isSeatView)
+  // Disable raycasting on every decorative mesh & sprite inside the furniture visuals group
+  // so plates, glasses, chairs, candles, and rings never intercept or break hover stability.
+  useEffect(() => {
+    const group = visualsGroupRef.current
+    if (!group) return
+    group.traverse((obj) => {
+      if (obj !== group) {
+        obj.raycast = NOOP_RAYCAST
+      }
+    })
+  }, [isOccupied])
 
   // Trigger subtle one-shot golden glow pulse on available tables when filters change
   useEffect(() => {
@@ -806,10 +834,10 @@ export function TableUnit({
       targetOpacity = 0.78 + Math.sin(clock.getElapsedTime() * 2.8) * 0.16
     } else if (status === 'available') {
       if (inActiveZone) {
-        const base = hovered ? 0.88 : 0.32
+        const base = isHovered ? 0.88 : 0.32
         targetOpacity = Math.min(0.92, base + pulseRef.current * 0.46)
       } else {
-        targetOpacity = hovered ? 0.52 : 0.12
+        targetOpacity = isHovered ? 0.52 : 0.12
       }
     } else {
       // Occupied or incompatible: barely visible quiet outline
@@ -838,36 +866,68 @@ export function TableUnit({
         ? 'AVAILABLE'
         : isOccupied
           ? 'RESERVED'
-          : partySize > table.capacity
+          : partySize !== 'all' && partySize > table.capacity
             ? `MAX ${table.capacity} SEATS`
             : `FITS ${table.minGuests}–${table.capacity} GUESTS`
 
-  const tooltipY = table.shape === 'counter' ? 1.72 : 1.56
+  const tooltipY = table.shape === 'counter' ? 1.5 : 1.35
 
   return (
     <group
       position={[table.position[0], baseY, table.position[2]]}
       rotation={[0, table.rotationY, 0]}
-      onClick={(e) => {
-        e.stopPropagation()
-        if (isSeatView) return
-        if (isBookable) {
-          onSelect(table.id)
-        }
-      }}
-      onPointerOver={(e) => {
-        e.stopPropagation()
-        if (isSeatView) return
-        setHovered(true)
-        onHoverChange(table.id)
-      }}
-      onPointerOut={(e) => {
-        e.stopPropagation()
-        setHovered(false)
-        onHoverChange(null)
-      }}
     >
-      {/* === 1. REFINED NON-INTERSECTING FLOOR STATUS INDICATOR (y = +0.020 above floor/rugs) === */}
+      {/* === 0. SINGLE SOLID INVISIBLE HITBOX (EXCLUSIVE RAYCAST TARGET) === */}
+      <mesh
+        userData={{ tableHitboxId: table.id }}
+        position={
+          table.shape === 'counter' ? [0, 0.625, 0.28] : [0, 0.58, 0]
+        }
+        onClick={(e) => {
+          e.stopPropagation()
+          if (isSeatView) return
+          if (!is3DActive && heroTransitionRef.current < 0.76) return
+          if (isBookable) {
+            onSelect(table.id)
+          } else if (!is3DActive) {
+            onActivate3D()
+          }
+        }}
+        onPointerOver={(e) => {
+          e.stopPropagation()
+          if (!isFloorPlanVisible || isHoverSuppressed) return
+          onHoverEnter(table.id)
+        }}
+        onPointerOut={(e) => {
+          e.stopPropagation()
+          if (!isFloorPlanVisible || isHoverSuppressed) return
+          onHoverLeave(table.id)
+        }}
+      >
+        {table.shape === 'round' ? (
+          <cylinderGeometry args={[1.06, 1.06, 1.15, 24]} />
+        ) : table.shape === 'counter' ? (
+          <boxGeometry args={[1.85, 1.25, 1.45]} />
+        ) : (
+          <boxGeometry
+            args={[
+              (rectDims?.width ?? 1.34) + 0.95,
+              1.15,
+              (rectDims?.depth ?? 0.92) + 0.95,
+            ]}
+          />
+        )}
+        <meshBasicMaterial
+          transparent
+          opacity={0}
+          depthWrite={false}
+          colorWrite={false}
+        />
+      </mesh>
+
+      {/* === DECORATIVE VISUALS GROUP (RAYCASTING COMPLETELY DISABLED) === */}
+      <group ref={visualsGroupRef}>
+        {/* === 1. REFINED NON-INTERSECTING FLOOR STATUS INDICATOR (y = +0.020 above floor/rugs) === */}
       {table.shape === 'counter' ? (
         <group position={[0, 0.02, 0.62]}>
           {[-0.42, 0.42].map((sx) => (
@@ -936,7 +996,7 @@ export function TableUnit({
           <AnimatedCandle
             position={[0, 1.022, -0.14]}
             lit={candleLit}
-            boosted={status === 'selected' || (hovered && isBookable)}
+            boosted={status === 'selected' || (isHovered && isBookable)}
             ambienceMode={ambienceMode}
             phaseOffset={tableIndex * 1.7 + 0.5}
             glowMap={candleGlowMap}
@@ -994,7 +1054,7 @@ export function TableUnit({
           <AnimatedCandle
             position={[0, 0.77, 0]}
             lit={candleLit}
-            boosted={status === 'selected' || (hovered && isBookable)}
+            boosted={status === 'selected' || (isHovered && isBookable)}
             ambienceMode={ambienceMode}
             phaseOffset={tableIndex * 2.1}
             glowMap={candleGlowMap}
@@ -1057,7 +1117,7 @@ export function TableUnit({
               <AnimatedCandle
                 position={[0, 0.774, -0.45]}
                 lit={candleLit}
-                boosted={status === 'selected' || (hovered && isBookable)}
+                boosted={status === 'selected' || (isHovered && isBookable)}
                 ambienceMode={ambienceMode}
                 phaseOffset={tableIndex * 1.9 + 0.3}
                 glowMap={candleGlowMap}
@@ -1065,7 +1125,7 @@ export function TableUnit({
               <AnimatedCandle
                 position={[0, 0.774, 0.45]}
                 lit={candleLit}
-                boosted={status === 'selected' || (hovered && isBookable)}
+                boosted={status === 'selected' || (isHovered && isBookable)}
                 ambienceMode={ambienceMode}
                 phaseOffset={tableIndex * 1.9 + 2.4}
                 glowMap={candleGlowMap}
@@ -1075,7 +1135,7 @@ export function TableUnit({
             <AnimatedCandle
               position={[0, 0.774, 0]}
               lit={candleLit}
-              boosted={status === 'selected' || (hovered && isBookable)}
+              boosted={status === 'selected' || (isHovered && isBookable)}
               ambienceMode={ambienceMode}
               phaseOffset={tableIndex * 2.3}
               glowMap={candleGlowMap}
@@ -1087,47 +1147,134 @@ export function TableUnit({
           )}
         </group>
       )}
+      </group>
 
-      {/* === 3. FLOATING 3D GLASSMORPHIC HOVER TOOLTIP === */}
-      {hovered && !isSeatView && (
-        <Html
-          position={[0, tooltipY, 0]}
-          center
-          distanceFactor={12}
-          zIndexRange={[30, 0]}
-          style={{ pointerEvents: 'none' }}
-        >
-          <div className="w-[232px] select-none rounded-xl border border-[#C8A26A]/35 bg-[#14110F]/92 px-3.5 py-2.5 text-left shadow-[0_14px_40px_rgba(0,0,0,0.75)] backdrop-blur-md">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-[10px] font-medium tracking-[0.16em] text-[#F4EFEA]">
-                {table.id} · {ZONE_DISPLAY_NAMES[table.zone]}
-              </span>
-            </div>
-
-            <div className="mt-1.5 flex items-center justify-between gap-2">
-              <span className="font-mono text-[10px] tracking-[0.12em] text-[#C9BEB0]">
-                {table.capacity} GUESTS
-              </span>
-              <span
-                className={`rounded-full px-2 py-0.5 font-mono text-[9px] tracking-[0.14em] ${
-                  status === 'selected'
-                    ? 'bg-[#FFF1D6] font-medium text-[#0E0C0B]'
-                    : isBookable
-                      ? 'border border-[#C8A26A]/55 bg-[#C8A26A]/20 text-[#FFF1D6]'
-                      : 'border border-[#4A3F3A] bg-[#2A2420]/90 text-[#9b8f85]'
-                }`}
-              >
-                {badgeText}
-              </span>
-            </div>
-
-            <p className="mt-2 font-serif text-[13px] italic leading-snug text-[#D8CEC2]">
-              {table.viewNote}
-            </p>
-          </div>
-        </Html>
-      )}
+      {/* === 3. EDITORIAL ANIMATED 3D HOVER TOOLTIP (SMOOTH 260ms ENTER / 180ms EXIT) === */}
+      <TableTooltipCard
+        active={isFloorPlanVisible && !isHoverSuppressed && isHovered}
+        tooltipY={tooltipY}
+        table={table}
+        status={status}
+        isBookable={isBookable}
+        badgeText={badgeText}
+      />
     </group>
+  )
+}
+
+interface TableTooltipCardProps {
+  active: boolean
+  tooltipY: number
+  table: RestaurantTable
+  status: TableVisualStatus
+  isBookable: boolean
+  badgeText: string
+}
+
+/**
+ * Architectural 3D hover tooltip with smooth mounted enter (260ms blur+scale+slide)
+ * and exit (180ms fade+slide) transitions without abrupt pop-in/out.
+ */
+function TableTooltipCard({
+  active,
+  tooltipY,
+  table,
+  status,
+  isBookable,
+  badgeText,
+}: TableTooltipCardProps) {
+  const [shouldRender, setShouldRender] = useState(active)
+  const [isVisible, setIsVisible] = useState(false)
+
+  useEffect(() => {
+    let raf1 = 0
+    let raf2 = 0
+    let exitTimer: number | null = null
+
+    if (active) {
+      raf1 = window.requestAnimationFrame(() => {
+        setShouldRender(true)
+        raf2 = window.requestAnimationFrame(() => {
+          setIsVisible(true)
+        })
+      })
+    } else {
+      raf1 = window.requestAnimationFrame(() => {
+        setIsVisible(false)
+      })
+      exitTimer = window.setTimeout(() => {
+        setShouldRender(false)
+      }, 210)
+    }
+
+    return () => {
+      window.cancelAnimationFrame(raf1)
+      window.cancelAnimationFrame(raf2)
+      if (exitTimer !== null) {
+        window.clearTimeout(exitTimer)
+      }
+    }
+  }, [active])
+
+  if (!shouldRender) return null
+
+  return (
+    <Html
+      position={[0, tooltipY, 0]}
+      zIndexRange={[20, 0]}
+      wrapperClass="pointer-events-none select-none"
+      className="pointer-events-none select-none"
+      style={{ pointerEvents: 'none' }}
+    >
+      {/* Fixed 1:1 screen-space anchor sitting cleanly above the 3D point */}
+      <div className="pointer-events-none -translate-x-1/2 -translate-y-full pb-2.5 select-none">
+        <div
+          aria-hidden={!isVisible}
+          className={`table-tooltip-card pointer-events-none relative w-[260px] select-none rounded-sm border border-[#C8A26A]/25 bg-[#120F0E]/92 px-4 py-3 text-left antialiased shadow-[0_18px_48px_rgba(0,0,0,0.82)] backdrop-blur-xl ${
+            isVisible ? 'table-tooltip-visible' : 'table-tooltip-hidden'
+          }`}
+        >
+          {/* Crisp 1px top brushed-brass gradient highlight line */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#C8A26A]/80 to-transparent"
+          />
+
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-mono text-[10px] font-medium tracking-[0.18em] text-[#F4EFEA]">
+              {table.id} · {ZONE_DISPLAY_NAMES[table.zone]}
+            </span>
+          </div>
+
+          <div className="mt-2.5 flex items-center justify-between gap-2 leading-none">
+            <span className="font-mono text-[10px] leading-none tracking-[0.12em] text-[#C9BEB0]">
+              {table.capacity} GUESTS
+            </span>
+            <span
+              className={`badge-pill font-mono text-[9px] ${
+                status === 'selected'
+                  ? 'bg-[#FFF1D6] font-medium text-[#0E0C0B]'
+                  : isBookable
+                    ? 'border border-[#C8A26A]/55 bg-[#C8A26A]/20 text-[#FFF1D6]'
+                    : 'border border-[#4A3F3A] bg-[#2A2420]/90 text-[#9b8f85]'
+              }`}
+            >
+              <span className="badge-pill-text">{badgeText}</span>
+            </span>
+          </div>
+
+          <p className="mt-2.5 border-t border-[#C8A26A]/12 pt-2 font-serif text-[13.5px] italic leading-snug text-[#D8CEC2]">
+            {table.viewNote}
+          </p>
+
+          {/* Minimalist bottom pointer arrow toward the table */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-[5px] left-1/2 h-2.5 w-2.5 -translate-x-1/2 rotate-45 border-r border-b border-[#C8A26A]/30 bg-[#120F0E]"
+          />
+        </div>
+      </div>
+    </Html>
   )
 }
 
@@ -1146,10 +1293,42 @@ export function TablesLayer() {
     ambienceMode,
     filterChangeTick,
     userReservations,
+    is3DActive,
+    isFloorPlanVisible,
     isSeatView,
+    isBookingDrawerOpen,
+    isMyBookingsOpen,
     selectTable,
-    setHoveredTableId,
+    enter3DMode,
+    hoverTable,
+    scheduleUnhoverTable,
   } = useBookingStore()
+
+  // Completely suppress hover tooltips, hover ring boosts & hover cursor outside 3D floor plan,
+  // or during single-table focus, Seat POV, or open drawers.
+  const isHoverSuppressed =
+    !isFloorPlanVisible ||
+    selectedTableId !== null ||
+    isSeatView ||
+    isBookingDrawerOpen ||
+    isMyBookingsOpen
+
+  const hoveredTableObj =
+    !isHoverSuppressed && hoveredTableId
+      ? TABLES.find((t) => t.id === hoveredTableId) ?? null
+      : null
+  const hoveredIsBookable =
+    hoveredTableObj !== null &&
+    getTableStatus(
+      hoveredTableObj,
+      date,
+      timeSlot,
+      partySize,
+      userReservations,
+    ) === 'available'
+
+  // Single centralized pointer cursor toggle so sibling TableUnits never fight over cursor state
+  useCursor(hoveredIsBookable)
 
   const maxAnisotropy = useThree((s) => s.gl.capabilities.getMaxAnisotropy())
   const walnutMap = useMemo(
@@ -1226,6 +1405,8 @@ export function TablesLayer() {
         const status: TableVisualStatus =
           selectedTableId === table.id ? 'selected' : availabilityStatus
 
+        const isHovered = !isHoverSuppressed && hoveredTableId === table.id
+
         return (
           <TableUnit
             key={table.id}
@@ -1235,15 +1416,21 @@ export function TablesLayer() {
             inActiveZone={inActiveZone}
             isBookable={bookable}
             isOccupied={isOccupied}
+            isHovered={isHovered}
+            isFloorPlanVisible={isFloorPlanVisible}
+            isHoverSuppressed={isHoverSuppressed}
             partySize={partySize}
             ambienceMode={ambienceMode}
             filterChangeTick={filterChangeTick}
+            is3DActive={is3DActive}
             isSeatView={isSeatView}
             walnutMap={walnutMap}
             travertineMarbleMap={travertineMarbleMap}
             candleGlowMap={candleGlowMap}
             onSelect={selectTable}
-            onHoverChange={setHoveredTableId}
+            onActivate3D={() => enter3DMode()}
+            onHoverEnter={hoverTable}
+            onHoverLeave={scheduleUnhoverTable}
           />
         )
       })}

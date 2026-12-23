@@ -12,6 +12,8 @@ export function ZoneNav() {
     activeZone,
     timeSlot,
     partySize,
+    heroTransition,
+    is3DActive,
     userReservations,
     isSeatView,
     setActiveZone,
@@ -20,6 +22,11 @@ export function ZoneNav() {
 
   // Keep bottom viewport completely unobstructed during Seat POV mode
   if (isSeatView) return null
+
+  const hudReveal = is3DActive
+    ? 1
+    : Math.max(0, Math.min(1, (heroTransition - 0.76) / 0.2))
+  const hudInteractive = hudReveal > 0.35
 
   const zoneCounts = getZoneAvailableCounts(
     date,
@@ -40,13 +47,22 @@ export function ZoneNav() {
       : null
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex flex-col items-center gap-2.5 px-4 pb-5 sm:px-7 sm:pb-6">
+    <div
+      aria-hidden={!hudInteractive}
+      style={{
+        opacity: hudReveal,
+        transform: `translateY(${(1 - hudReveal) * 18}px)`,
+      }}
+      className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col items-center gap-2.5 px-4 pb-5 transition-opacity duration-200 sm:px-7 sm:pb-6"
+    >
       {/* Smart 1-click empty-state suggestion pill */}
       {suggestion && (
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-auto flex flex-wrap items-center justify-center gap-2.5 rounded-full border border-[#C8A26A]/40 bg-[#181310]/90 px-4 py-1.5 shadow-[0_12px_36px_rgba(0,0,0,0.68)] backdrop-blur-md"
+          className={`animate-content-fade-slide flex flex-wrap items-center justify-center gap-2.5 rounded-full border border-[#C8A26A]/40 bg-[#181310]/90 px-4 py-1.5 shadow-[0_12px_36px_rgba(0,0,0,0.68)] backdrop-blur-md ${
+            hudInteractive ? 'pointer-events-auto' : 'pointer-events-none'
+          }`}
         >
           <span className="font-mono text-[10px] tracking-[0.14em] text-[#D8CEC2]">
             {suggestion.message}
@@ -69,7 +85,11 @@ export function ZoneNav() {
         </div>
       )}
 
-      <div className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-2 rounded-full border border-[#C8A26A]/20 bg-[#14110F]/84 px-2.5 py-2 shadow-[0_14px_44px_rgba(0,0,0,0.65)] backdrop-blur-md sm:gap-3 sm:px-3.5">
+      <div
+        className={`flex max-w-full flex-wrap items-center justify-center gap-2 rounded-full border border-[#C8A26A]/20 bg-[#14110F]/84 px-2.5 py-2 shadow-[0_14px_44px_rgba(0,0,0,0.65)] backdrop-blur-md sm:gap-3 sm:px-3.5 ${
+          hudInteractive ? 'pointer-events-auto' : 'pointer-events-none'
+        }`}
+      >
         {/* Zone Pills with Live Per-Zone Available Count */}
         <nav
           aria-label="Dining zones"
@@ -86,7 +106,7 @@ export function ZoneNav() {
                 type="button"
                 aria-pressed={isActive}
                 onClick={() => setActiveZone(zone.id)}
-                className={`flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 font-sans text-[11px] font-medium tracking-[0.15em] transition-all ${
+                className={`flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 font-sans text-[11px] font-medium tracking-[0.15em] transition-all duration-250 ease-out ${
                   isActive
                     ? 'bg-[#C8A26A] text-[#0E0C0B] shadow-[0_0_20px_rgba(200,162,106,0.35)]'
                     : isEmpty

@@ -8,6 +8,8 @@ export type TimeSlot = '18:00' | '19:30' | '21:00' | '22:15'
 
 export type PartySize = 2 | 4 | 6 | 8
 
+export type GuestFilter = 'all' | PartySize
+
 export type AmbienceMode = 'candlelight' | 'golden-hour'
 
 export type CameraMode = 'overview' | 'table-focus' | 'pov'
@@ -58,7 +60,7 @@ export interface UserReservation {
   zone: ZoneId
   date: string
   timeSlot: TimeSlot
-  partySize: PartySize
+  partySize: number
   menuId: TastingMenuId
   menuName: string
   menuPricePerGuest: number

@@ -1,11 +1,21 @@
-import { Canvas, useFrame } from '@react-three/fiber'
-import { useMemo, useRef } from 'react'
+import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import { type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { DEFAULT_CAMERA, PALETTE } from '../data/tables.ts'
-import { useBookingStore } from '../store/useBookingStore.ts'
+import {
+  bookingActions,
+  getBookingState,
+  heroTransitionRef,
+  useBookingStore,
+} from '../store/useBookingStore.ts'
 import type { AmbienceMode } from '../types/reservation.ts'
 import { Architecture } from './Architecture.tsx'
 import { CameraRig } from './CameraRig.tsx'
+import {
+  dragActivationRef,
+  lastPointerRef,
+  orbitControlsBridge,
+} from './interactionBridge.ts'
 import { TablesLayer } from './TableUnit.tsx'
 
 /**
@@ -238,18 +248,117 @@ function SceneLighting({ ambienceMode }: { ambienceMode: AmbienceMode }) {
   )
 }
 
+/**
+ * Lightweight raycast resync: the moment the user scrolls into the 3D floor plan
+ * (isFloorPlanVisible false -> true), immediately checks what table sits beneath
+ * the last known cursor position so the hover tooltip appears without moving the mouse.
+ */
+function HoverResync() {
+  const { camera, scene, gl } = useThree()
+  const { isFloorPlanVisible } = useBookingStore()
+  const wasVisibleRef = useRef(false)
+  const raycasterRef = useRef(new THREE.Raycaster())
+  const ndcRef = useRef(new THREE.Vector2())
+
+  useEffect(() => {
+    const justEntered = isFloorPlanVisible && !wasVisibleRef.current
+    wasVisibleRef.current = isFloorPlanVisible
+    if (!justEntered) return
+
+    const runResyncRaycast = () => {
+      const current = getBookingState()
+      if (
+        !current.isFloorPlanVisible ||
+        current.selectedTableId !== null ||
+        current.isSeatView ||
+        current.isBookingDrawerOpen ||
+        current.isMyBookingsOpen ||
+        !lastPointerRef.hasMoved
+      ) {
+        return
+      }
+
+      const rect = gl.domElement.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) return
+
+      const { clientX, clientY } = lastPointerRef
+      if (
+        clientX < rect.left ||
+        clientX > rect.right ||
+        clientY < rect.top ||
+        clientY > rect.bottom
+      ) {
+        return
+      }
+
+      const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1
+      const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1
+      ndcRef.current.set(ndcX, ndcY)
+
+      const hitboxes: THREE.Object3D[] = []
+      scene.traverse((obj) => {
+        if (typeof obj.userData?.tableHitboxId === 'string') {
+          hitboxes.push(obj)
+        }
+      })
+      if (hitboxes.length === 0) return
+
+      camera.updateMatrixWorld()
+      raycasterRef.current.setFromCamera(ndcRef.current, camera)
+      const hits = raycasterRef.current.intersectObjects(hitboxes, false)
+      if (hits.length > 0) {
+        const hitId = hits[0].object.userData.tableHitboxId as string
+        bookingActions.hoverTable(hitId)
+      }
+    }
+
+    // Check immediately upon arrival, then once more after camera settles (~180ms)
+    const rafId = window.requestAnimationFrame(runResyncRaycast)
+    const settleTimer = window.setTimeout(runResyncRaycast, 180)
+
+    return () => {
+      window.cancelAnimationFrame(rafId)
+      window.clearTimeout(settleTimer)
+    }
+  }, [isFloorPlanVisible, camera, scene, gl])
+
+  return null
+}
+
 export function RestaurantScene() {
   const {
     ambienceMode,
+    is3DActive,
+    isFloorPlanVisible,
     isSeatView,
     isBookingDrawerOpen,
     isMyBookingsOpen,
+    enter3DMode,
     backToFloorPlan,
   } = useBookingStore()
+
+  // Synchronous 1-gesture Click & Drag activation: enables OrbitControls BEFORE bubble phase
+  const handlePointerDownCapture = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (
+      !isFloorPlanVisible ||
+      is3DActive ||
+      e.pointerType !== 'mouse' ||
+      (e.button !== 0 && e.button !== 2)
+    ) {
+      return
+    }
+    if (orbitControlsBridge.current) {
+      orbitControlsBridge.current.enabled = true
+    }
+    dragActivationRef.isDraggingFromBrowse = true
+    enter3DMode({ skipScrollAlign: true })
+  }
 
   return (
     <div
       className="relative h-[100dvh] w-full bg-[#0E0C0B]"
+      style={{ touchAction: is3DActive ? 'none' : 'pan-y' }}
+      onPointerDownCapture={handlePointerDownCapture}
       role="region"
       aria-label="Interactive 3D floorplan of VESPER dining room"
     >
@@ -269,6 +378,12 @@ export function RestaurantScene() {
           toneMappingExposure: 1.14,
         }}
         onPointerMissed={() => {
+          if (!is3DActive) {
+            if (heroTransitionRef.current > 0.78) {
+              enter3DMode()
+            }
+            return
+          }
           if (!isSeatView && !isBookingDrawerOpen && !isMyBookingsOpen) {
             backToFloorPlan()
           }
@@ -281,6 +396,7 @@ export function RestaurantScene() {
         <Architecture ambienceMode={ambienceMode} />
         <TablesLayer />
         <CameraRig />
+        <HoverResync />
       </Canvas>
     </div>
   )

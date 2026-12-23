@@ -12,7 +12,7 @@ export const TASTING_MENUS: readonly TastingMenuOption[] = [
     name: '7-Course Seasonal Tasting',
     pricePerGuest: 145,
     description:
-      'Adriatic crudo, smoked celeriac velouté, line-caught sea bass & dry-aged venison.',
+      'Mediterranean crudo, smoked celeriac velouté, line-caught sea bass & alpine venison.',
     recommendedZones: ['window', 'main'],
   },
   {
@@ -28,7 +28,7 @@ export const TASTING_MENUS: readonly TastingMenuOption[] = [
     name: 'Grand Vault Tasting',
     pricePerGuest: 220,
     description:
-      'Cellar-curated nine-course banquet featuring Istrian white truffle & tableside reserve pours.',
+      'Cellar-curated nine-course banquet featuring Alba white truffle & tableside reserve pours.',
     recommendedZones: ['vault'],
   },
 ]
@@ -44,7 +44,7 @@ export const PAIRING_OPTIONS: readonly PairingOption[] = [
     id: 'wine',
     name: 'Sommelier Wine Pairing',
     pricePerGuest: 85,
-    subtitle: 'Curated Old World & rare Croatian vintages',
+    subtitle: 'Curated Old World & rare Italian vintages',
   },
   {
     id: 'botanical',
