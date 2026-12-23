@@ -14,6 +14,7 @@ export function ZoneNav() {
     partySize,
     heroTransition,
     is3DActive,
+    selectedTableId,
     userReservations,
     isSeatView,
     setActiveZone,
@@ -53,7 +54,9 @@ export function ZoneNav() {
         opacity: hudReveal,
         transform: `translateY(${(1 - hudReveal) * 18}px)`,
       }}
-      className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col items-center gap-2.5 px-4 pb-5 transition-opacity duration-200 sm:px-7 sm:pb-6"
+      className={`pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col items-center gap-2 px-3 pb-[calc(0.9rem+env(safe-area-inset-bottom))] transition-opacity duration-200 sm:gap-2.5 sm:px-7 sm:pb-6 ${
+        selectedTableId ? 'max-md:hidden' : ''
+      }`}
     >
       {/* Smart 1-click empty-state suggestion pill */}
       {suggestion && (
@@ -86,14 +89,14 @@ export function ZoneNav() {
       )}
 
       <div
-        className={`flex max-w-full flex-wrap items-center justify-center gap-2 rounded-full border border-[#C8A26A]/20 bg-[#14110F]/84 px-2.5 py-2 shadow-[0_14px_44px_rgba(0,0,0,0.65)] backdrop-blur-md sm:gap-3 sm:px-3.5 ${
+        className={`no-scrollbar flex max-w-[calc(100vw-1.5rem)] items-center gap-2 overflow-x-auto rounded-full border border-[#C8A26A]/20 bg-[#14110F]/84 px-2 py-1.5 shadow-[0_14px_44px_rgba(0,0,0,0.65)] backdrop-blur-md md:max-w-full md:flex-wrap md:justify-center md:gap-3 md:overflow-visible md:px-3.5 md:py-2 ${
           hudInteractive ? 'pointer-events-auto' : 'pointer-events-none'
         }`}
       >
         {/* Zone Pills with Live Per-Zone Available Count */}
         <nav
           aria-label="Dining zones"
-          className="flex flex-wrap items-center justify-center gap-1"
+          className="flex shrink-0 snap-x items-center gap-1 md:flex-wrap md:justify-center"
         >
           {ZONES.map((zone) => {
             const isActive = activeZone === zone.id
@@ -106,7 +109,7 @@ export function ZoneNav() {
                 type="button"
                 aria-pressed={isActive}
                 onClick={() => setActiveZone(zone.id)}
-                className={`flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full px-3.5 font-sans text-[11px] font-medium tracking-[0.15em] transition-all duration-250 ease-out ${
+                className={`flex min-h-8 shrink-0 snap-center cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full px-3 font-sans text-[10.5px] font-medium tracking-[0.14em] transition-all duration-250 ease-out sm:px-3.5 sm:text-[11px] sm:tracking-[0.15em] ${
                   isActive
                     ? 'bg-[#C8A26A] text-[#0E0C0B] shadow-[0_0_20px_rgba(200,162,106,0.35)]'
                     : isEmpty
@@ -132,14 +135,14 @@ export function ZoneNav() {
         </nav>
 
         <span
-          className="hidden h-4 w-px bg-[#C8A26A]/25 md:inline-block"
+          className="h-4 w-px shrink-0 bg-[#C8A26A]/25"
           aria-hidden="true"
         />
 
         {/* Live Availability Counter */}
         <div
           aria-live="polite"
-          className="flex items-center gap-2 px-2 font-mono text-[11px] tracking-[0.12em] text-[#F4EFEA]"
+          className="flex shrink-0 items-center gap-2 whitespace-nowrap px-2 font-mono text-[10.5px] tracking-[0.12em] text-[#F4EFEA] sm:text-[11px]"
         >
           <span
             className={`h-2 w-2 rounded-full ${
@@ -151,13 +154,16 @@ export function ZoneNav() {
           />
           <span>
             {availableCount}{' '}
-            {availableCount === 1 ? 'TABLE AVAILABLE' : 'TABLES AVAILABLE'}
+            <span className="hidden sm:inline">
+              {availableCount === 1 ? 'TABLE AVAILABLE' : 'TABLES AVAILABLE'}
+            </span>
+            <span className="sm:hidden">FREE</span>
           </span>
         </div>
       </div>
 
-      {/* Subtle Spatial Status Legend */}
-      <div className="pointer-events-auto flex items-center gap-5 font-mono text-[10px] tracking-[0.14em] text-[#C9BEB0]/80">
+      {/* Subtle Spatial Status Legend (hidden on compact mobile screens to maximize 3D viewport) */}
+      <div className="pointer-events-auto hidden items-center gap-5 font-mono text-[10px] tracking-[0.14em] text-[#C9BEB0]/80 sm:flex">
         <span className="flex items-center gap-1.5">
           <span
             className="h-2 w-2 rounded-full bg-[#C8A26A]"

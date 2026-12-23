@@ -12,6 +12,7 @@ import {
 
 interface ArchitectureProps {
   ambienceMode: AmbienceMode
+  isMobile?: boolean
 }
 
 const ARCH_Z_CENTERS = [-2.5, 0.7, 3.9] as const
@@ -437,13 +438,19 @@ function WindowSkyBackdrop({ ambienceMode }: { ambienceMode: AmbienceMode }) {
  * Subtle ~90 floating dust motes suspended in the sunbeams beside the 3 arched windows.
  * Warm & gently visible during Golden Hour; almost imperceptible during Candlelight.
  */
-function SunbeamDustMotes({ ambienceMode }: { ambienceMode: AmbienceMode }) {
+function SunbeamDustMotes({
+  ambienceMode,
+  isMobile = false,
+}: {
+  ambienceMode: AmbienceMode
+  isMobile?: boolean
+}) {
   const pointsRef = useRef<THREE.Points>(null)
   const matRef = useRef<THREE.PointsMaterial>(null)
   const glowMap = useMemo(() => createCandleGlowTexture(), [])
 
   const { basePositions, phases, count } = useMemo(() => {
-    const total = 90
+    const total = isMobile ? 45 : 90
     const positions = new Float32Array(total * 3)
     const phaseArr = new Float32Array(total)
     let seed = 42071
@@ -463,7 +470,7 @@ function SunbeamDustMotes({ ambienceMode }: { ambienceMode: AmbienceMode }) {
       phaseArr[i] = nextRand() * Math.PI * 2
     }
     return { basePositions: positions, phases: phaseArr, count: total }
-  }, [])
+  }, [isMobile])
 
   const geometry = useMemo(() => {
     const geo = new THREE.BufferGeometry()
@@ -482,6 +489,7 @@ function SunbeamDustMotes({ ambienceMode }: { ambienceMode: AmbienceMode }) {
   }, [geometry, glowMap])
 
   useFrame((state, delta) => {
+    if (typeof document !== 'undefined' && document.hidden) return
     const dt = Math.min(delta, 0.1)
     if (matRef.current) {
       const targetOpacity = ambienceMode === 'golden-hour' ? 0.34 : 0.035
@@ -658,7 +666,10 @@ function SuspendedLighting({ ambienceMode }: { ambienceMode: AmbienceMode }) {
   )
 }
 
-export function Architecture({ ambienceMode }: ArchitectureProps) {
+export function Architecture({
+  ambienceMode,
+  isMobile = false,
+}: ArchitectureProps) {
   const maxAnisotropy = useThree((s) => s.gl.capabilities.getMaxAnisotropy())
 
   const woodTextures = useMemo(
@@ -871,7 +882,7 @@ export function Architecture({ ambienceMode }: ArchitectureProps) {
       <WindowSkyBackdrop ambienceMode={ambienceMode} />
 
       {/* Subtle golden sunbeam dust motes drifting beside the arched windows */}
-      <SunbeamDustMotes ambienceMode={ambienceMode} />
+      <SunbeamDustMotes ambienceMode={ambienceMode} isMobile={isMobile} />
 
       {/* Front (z = +6) and Right (x = +8) low cutaway perimeter curbs */}
       <group>

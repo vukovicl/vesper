@@ -89,7 +89,7 @@ export function ReservationPass({
       </div>
 
       {/* Scrollable Pass Content */}
-      <div className="flex-1 overflow-y-auto px-6 py-5">
+      <div className="flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
         {/* Large Reservation Code Card */}
         <div className="rounded-2xl border border-[#C8A26A]/30 bg-gradient-to-b from-[#1d1713] to-[#14100e] p-4 text-center">
           <p className="font-mono text-[10px] tracking-[0.2em] text-[#C9BEB0]/80">
@@ -242,7 +242,7 @@ export function ReservationPass({
       </div>
 
       {/* Sticky Footer Actions */}
-      <div className="flex flex-col gap-2.5 border-t border-[#C8A26A]/20 bg-[#120F0E]/95 px-6 py-4">
+      <div className="flex flex-col gap-2.5 border-t border-[#C8A26A]/20 bg-[#120F0E]/95 px-5 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:px-6">
         <button
           type="button"
           onClick={handleDownloadICS}

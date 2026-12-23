@@ -83,9 +83,9 @@ export function TableActionPanel() {
 
         <aside
           aria-label="Seat perspective view controls"
-          className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col items-center gap-2.5 px-4 pb-6 sm:pb-7"
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-30 flex flex-col items-center gap-2.5 px-3 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:px-4 sm:pb-7"
         >
-          <div className="animate-panel-enter-up pointer-events-auto flex flex-wrap items-center justify-center gap-2.5 rounded-full border border-[#C8A26A]/35 bg-[#14110F]/86 px-4 py-2 shadow-[0_16px_48px_rgba(0,0,0,0.72)] backdrop-blur-md">
+          <div className="animate-panel-enter-up pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-2 rounded-2xl border border-[#C8A26A]/35 bg-[#14110F]/88 px-3.5 py-2 shadow-[0_16px_48px_rgba(0,0,0,0.72)] backdrop-blur-md sm:gap-2.5 sm:rounded-full sm:px-4">
             {canStep && (
               <div className="flex items-center gap-1">
                 <button
@@ -156,15 +156,21 @@ export function TableActionPanel() {
     )
   }
 
-  // === TABLE FOCUS FLOATING MINI-PANEL ===
+  // === TABLE FOCUS: Mobile Bottom Sheet (< 768px) & Desktop Floating Mini-Panel (>= 768px) ===
   return (
     <aside
       aria-label={`Selected table ${selectedTable.id}`}
-      className="animate-panel-enter-right pointer-events-auto absolute right-4 bottom-28 z-30 w-[calc(100%-2rem)] max-w-[330px] rounded-2xl border border-[#C8A26A]/30 bg-[#14110F]/88 p-5 shadow-[0_20px_60px_rgba(0,0,0,0.75)] backdrop-blur-md sm:right-7 sm:bottom-24"
+      className="animate-panel-enter-right pointer-events-auto absolute z-30 border border-[#C8A26A]/30 bg-[#14110F]/92 shadow-[0_20px_60px_rgba(0,0,0,0.78)] backdrop-blur-xl max-md:inset-x-0 max-md:bottom-0 max-md:w-full max-md:rounded-t-2xl max-md:border-x-0 max-md:border-b-0 max-md:px-4 max-md:pt-3 max-md:pb-[calc(1rem+env(safe-area-inset-bottom))] md:right-7 md:bottom-24 md:w-[330px] md:rounded-2xl md:p-5"
     >
+      {/* Subtle mobile bottom-sheet grabber pill */}
+      <div
+        aria-hidden="true"
+        className="mx-auto mb-2.5 h-1 w-9 rounded-full bg-[#C8A26A]/30 md:hidden"
+      />
+
       {/* Clean Left / Right Table Stepper Bar */}
       {canStep && (
-        <div className="mb-3.5 flex items-center justify-between border-b border-[#C8A26A]/15 pb-3">
+        <div className="mb-3 flex items-center justify-between border-b border-[#C8A26A]/15 pb-2.5 md:mb-3.5 md:pb-3">
           <button
             type="button"
             onClick={() => stepSelectedTable(-1)}
@@ -243,40 +249,42 @@ export function TableActionPanel() {
             )}
           </div>
 
-          <p className="mt-3 font-serif text-[15px] italic leading-relaxed text-[#D8CEC2]">
+          <p className="mt-2.5 font-serif text-[14.5px] italic leading-relaxed text-[#D8CEC2] md:mt-3 md:text-[15px]">
             “{selectedTable.viewNote}”
           </p>
 
-          <p className="mt-1.5 font-mono text-[10px] tracking-[0.1em] text-[#C8A26A]/85">
+          <p className="mt-1 font-mono text-[9.5px] tracking-[0.1em] text-[#C8A26A]/85 md:mt-1.5 md:text-[10px]">
             {selectedTable.tastingTier.toUpperCase()}
           </p>
         </div>
       </SmoothHeight>
 
-      {/* Actions */}
-      <div className="mt-4 flex flex-col gap-2">
+      {/* Actions: side-by-side compact row on mobile bottom sheet, stacked on desktop */}
+      <div className="mt-3.5 grid grid-cols-2 gap-2 md:mt-4 md:flex md:flex-col">
         <button
           type="button"
           onClick={enterSeatView}
-          className="flex min-h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-full border border-[#C8A26A]/55 bg-[#2A2420]/75 px-4 font-mono text-[11px] tracking-[0.15em] text-[#FFF1D6] transition-all hover:border-[#C8A26A] hover:bg-[#382e28]"
+          className="flex min-h-10 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full border border-[#C8A26A]/55 bg-[#2A2420]/75 px-3 font-mono text-[10px] tracking-[0.12em] text-[#FFF1D6] transition-all hover:border-[#C8A26A] hover:bg-[#382e28] md:gap-2 md:px-4 md:text-[11px] md:tracking-[0.15em]"
         >
-          <Eye className="h-3.5 w-3.5 text-[#C8A26A]" aria-hidden="true" />
-          <span>PREVIEW SEAT VIEW</span>
+          <Eye className="h-3.5 w-3.5 shrink-0 text-[#C8A26A]" aria-hidden="true" />
+          <span className="md:hidden">SEAT VIEW</span>
+          <span className="hidden md:inline">PREVIEW SEAT VIEW</span>
         </button>
 
         <button
           type="button"
           onClick={openBookingDrawer}
-          className="flex min-h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#C8A26A] px-4 font-mono text-[11px] font-medium tracking-[0.16em] text-[#0E0C0B] shadow-[0_0_24px_rgba(200,162,106,0.28)] transition-colors hover:bg-[#d8b47c]"
+          className="flex min-h-10 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-[#C8A26A] px-3 font-mono text-[10px] font-medium tracking-[0.13em] text-[#0E0C0B] shadow-[0_0_24px_rgba(200,162,106,0.28)] transition-colors hover:bg-[#d8b47c] md:gap-2 md:px-4 md:text-[11px] md:tracking-[0.16em]"
         >
-          <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>RESERVE THIS TABLE</span>
+          <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="md:hidden">RESERVE</span>
+          <span className="hidden md:inline">RESERVE THIS TABLE</span>
         </button>
 
         <button
           type="button"
           onClick={backToFloorPlan}
-          className="mt-0.5 flex min-h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 font-mono text-[10px] tracking-[0.15em] text-[#C9BEB0] transition-colors hover:bg-[#2A2420]/60 hover:text-[#F4EFEA]"
+          className="col-span-2 mt-0.5 hidden min-h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 font-mono text-[10px] tracking-[0.15em] text-[#C9BEB0] transition-colors hover:bg-[#2A2420]/60 hover:text-[#F4EFEA] md:flex"
         >
           <ArrowLeft className="h-3 w-3" aria-hidden="true" />
           <span>BACK TO FLOOR PLAN</span>

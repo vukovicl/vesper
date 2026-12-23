@@ -8,6 +8,7 @@ import {
   TABLES,
   ZONE_DISPLAY_NAMES,
 } from '../data/tables.ts'
+import { useViewportMode } from '../hooks/useViewportMode.ts'
 import {
   heroTransitionRef,
   useBookingStore,
@@ -537,6 +538,7 @@ function AnimatedCandle({
   const powerRef = useRef(lit ? (ambienceMode === 'golden-hour' ? 0.45 : 1) : 0)
 
   useFrame(({ clock }, delta) => {
+    if (typeof document !== 'undefined' && document.hidden) return
     const dt = Math.min(delta, 0.1)
     const ambienceScale = ambienceMode === 'golden-hour' ? 0.45 : 1.0
     const targetPower = !lit
@@ -821,6 +823,7 @@ export function TableUnit({
 
   // Smoothly damped floor ring opacity with filter-change pulse and selected breathing
   useFrame(({ clock }, delta) => {
+    if (typeof document !== 'undefined' && document.hidden) return
     const dt = Math.min(delta, 0.1)
 
     if (pulseRef.current > 0.005) {
@@ -895,12 +898,24 @@ export function TableUnit({
         }}
         onPointerOver={(e) => {
           e.stopPropagation()
-          if (!isFloorPlanVisible || isHoverSuppressed) return
+          if (
+            e.pointerType === 'touch' ||
+            !isFloorPlanVisible ||
+            isHoverSuppressed
+          ) {
+            return
+          }
           onHoverEnter(table.id)
         }}
         onPointerOut={(e) => {
           e.stopPropagation()
-          if (!isFloorPlanVisible || isHoverSuppressed) return
+          if (
+            e.pointerType === 'touch' ||
+            !isFloorPlanVisible ||
+            isHoverSuppressed
+          ) {
+            return
+          }
           onHoverLeave(table.id)
         }}
       >
@@ -1304,9 +1319,12 @@ export function TablesLayer() {
     scheduleUnhoverTable,
   } = useBookingStore()
 
-  // Completely suppress hover tooltips, hover ring boosts & hover cursor outside 3D floor plan,
-  // or during single-table focus, Seat POV, or open drawers.
+  const { isTouchOnly } = useViewportMode()
+
+  // Completely suppress hover tooltips, hover ring boosts & hover cursor on touch-only devices,
+  // outside the 3D floor plan, or during single-table focus, Seat POV, or open drawers.
   const isHoverSuppressed =
+    isTouchOnly ||
     !isFloorPlanVisible ||
     selectedTableId !== null ||
     isSeatView ||

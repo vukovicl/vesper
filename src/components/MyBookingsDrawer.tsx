@@ -63,7 +63,7 @@ export function MyBookingsDrawer() {
       </div>
 
       {/* Reservations List */}
-      <div className="flex-1 space-y-3.5 overflow-y-auto px-6 py-5">
+      <div className="flex-1 space-y-3.5 overflow-y-auto overscroll-contain px-5 pt-5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:px-6">
         {userReservations.length === 0 ? (
           <div className="rounded-2xl border border-[#C8A26A]/18 bg-[#181412]/70 p-6 text-center">
             <p className="font-serif text-[20px] text-[#F4EFEA]">

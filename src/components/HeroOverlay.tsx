@@ -4,6 +4,7 @@ import {
   scrollToSectionBypassDetent,
   scrollToTopBypassDetent,
 } from '../utils/scrollController.ts'
+import { AudioToggleButton } from './AudioToggleButton.tsx'
 
 export function HeroOverlay() {
   const {
@@ -95,25 +96,30 @@ export function HeroOverlay() {
           </button>
         </nav>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2 sm:gap-2.5">
+          <AudioToggleButton compact />
+
           {userReservations.length > 0 && (
             <button
               type="button"
               onClick={openMyBookings}
-              className="flex min-h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-[#C8A26A]/45 bg-[#161210]/80 px-3.5 font-mono text-[10px] tracking-[0.14em] text-[#FFF1D6] backdrop-blur-md transition-colors hover:border-[#C8A26A] hover:bg-[#C8A26A] hover:text-[#0E0C0B]"
+              className="flex min-h-8 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-[#C8A26A]/45 bg-[#161210]/80 px-2.5 font-mono text-[10px] tracking-[0.14em] text-[#FFF1D6] backdrop-blur-md transition-colors hover:border-[#C8A26A] hover:bg-[#C8A26A] hover:text-[#0E0C0B] sm:min-h-9 sm:px-3.5"
             >
               <BookmarkCheck
                 className="h-3.5 w-3.5 text-[#C8A26A]"
                 aria-hidden="true"
               />
-              <span>BOOKINGS ({userReservations.length})</span>
+              <span className="hidden sm:inline">
+                BOOKINGS ({userReservations.length})
+              </span>
+              <span className="sm:hidden">{userReservations.length}</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={() => enter3DMode()}
-            className="min-h-9 cursor-pointer whitespace-nowrap rounded-full border border-[#C8A26A]/65 bg-[#C8A26A]/18 px-4 font-mono text-[10px] font-medium tracking-[0.18em] text-[#FFF1D6] backdrop-blur-md transition-colors hover:bg-[#C8A26A] hover:text-[#0E0C0B]"
+            className="min-h-8 cursor-pointer whitespace-nowrap rounded-full border border-[#C8A26A]/65 bg-[#C8A26A]/18 px-3 font-mono text-[10px] font-medium tracking-[0.16em] text-[#FFF1D6] backdrop-blur-md transition-colors hover:bg-[#C8A26A] hover:text-[#0E0C0B] sm:min-h-9 sm:px-4 sm:tracking-[0.18em]"
           >
             BOOK A TABLE
           </button>

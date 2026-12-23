@@ -1,0 +1,27 @@
+# VESPER — Architectural Fine Dining & Spatial Reservations
+
+> An intimate study of fire, stone, and seasonal gastronomy in Brera, Milan, featuring an interactive real-time 3D table reservation experience.
+
+- Canonical URL: https://vesper.lvukovic.com/
+- Address: Via Brera 24, 20121 Milan, Italy
+- Service Hours: Tuesday – Sunday, 18:00 – 00:00 (Seatings at 18:00, 19:30, 21:00, 22:15)
+- Designer & Engineer: Luka Vuković (https://lvukovic.com)
+
+## Interactive 3D Spatial Reservation Features
+- Full 16×12 architectural dining room rendered procedurally in Three.js / React Three Fiber with Golden Hour and Candlelight lighting modes.
+- 12 individually selectable tables across 4 distinct architectural zones.
+- First-person Seat POV preview allowing guests to inspect the sightline from their exact seat before booking.
+- Instant digital dining pass with procedural QR code, `.ics` calendar export, and local booking management.
+- Optional procedural Web Audio API dining room ambience (muted by default).
+
+## Four Architectural Spaces
+1. **Window Alcove (`T01`, `T02`, `T03`)**: 3 intimate round tables for 2 beside three tall arched promenade windows.
+2. **Main Dining Hall (`T04`, `T05`, `T06`, `T07`, `T08`)**: 3 tables for 4 and 2 tables for 2 set on warm smoked-walnut herringbone parquet under suspended brass pendants.
+3. **Chef's Counter (`C01`, `C02`)**: 2 dual-seat counter pairings facing the monolithic 6-meter dark veined marble pass and open hearth kitchen.
+4. **Private Vault (`V01` for 6, `V02` for 8)**: Elevated travertine dais framed by an open brushed-brass architectural screen for private and celebratory gatherings.
+
+## Tasting Menus & Pairings
+- **7-Course Seasonal Tasting** — €145 / guest (Recommended for Window Alcove & Main Dining Hall)
+- **9-Course Chef's Omakase** — €195 / guest (Curated for Chef's Counter)
+- **Grand Vault Tasting** — €220 / guest (Curated for Private Vault tables of 6–8)
+- **Optional Pairings**: Sommelier Wine Pairing (+€85 / guest), Botanical Zero-Proof Pairing (+€55 / guest), or No Pairing (€0).

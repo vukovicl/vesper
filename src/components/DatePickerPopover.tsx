@@ -219,13 +219,13 @@ export function DatePickerPopover({ value, onChange }: DatePickerPopoverProps) {
         />
       </button>
 
-      {/* Custom VESPER Glassmorphic Calendar Popover (Smooth 200ms Scale+Slide) */}
+      {/* Custom VESPER Glassmorphic Calendar Popover (Smooth 200ms Scale+Slide, Viewport-Safe on Mobile) */}
       {isRendered && (
         <div
           role="dialog"
           aria-label="Choose reservation date"
           aria-hidden={!isVisible}
-          className={`absolute top-[calc(100%+10px)] left-0 z-50 w-[268px] origin-top-left rounded-2xl border border-[#C8A26A]/25 bg-[#14110F]/95 p-3.5 shadow-2xl backdrop-blur-xl transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          className={`z-50 w-[268px] max-w-[calc(100vw-24px)] rounded-2xl border border-[#C8A26A]/25 bg-[#14110F]/95 p-3.5 shadow-2xl backdrop-blur-xl transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] max-md:fixed max-md:top-[56px] max-md:left-1/2 max-md:origin-top max-md:-translate-x-1/2 md:absolute md:top-[calc(100%+10px)] md:left-0 md:origin-top-left ${
             isVisible
               ? 'pointer-events-auto translate-y-0 scale-100 opacity-100'
               : 'pointer-events-none -translate-y-1.5 scale-[0.97] opacity-0'

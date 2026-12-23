@@ -23,6 +23,8 @@ const PAN_LIMITS = {
 const POV_ORBIT_DISTANCE = 0.16
 const TRANSITION_LAMBDA = 5.0
 const SETTLE_EPSILON = 0.002
+const PORTRAIT_OVERVIEW_SCALE = 1.32
+const PORTRAIT_FOV = 49
 
 interface PhaseLimits {
   minDistance: number
@@ -34,7 +36,7 @@ interface PhaseLimits {
   rotateSpeed: number
 }
 
-function getPhaseLimits(mode: CameraMode): PhaseLimits {
+function getPhaseLimits(mode: CameraMode, isPortrait: boolean): PhaseLimits {
   if (mode === 'pov') {
     return {
       minDistance: 0.01,
@@ -49,7 +51,7 @@ function getPhaseLimits(mode: CameraMode): PhaseLimits {
   if (mode === 'table-focus') {
     return {
       minDistance: 1.8,
-      maxDistance: 18,
+      maxDistance: isPortrait ? 20 : 18,
       minPolarAngle: 0.25,
       maxPolarAngle: Math.PI / 2.02,
       enablePan: true,
@@ -59,13 +61,29 @@ function getPhaseLimits(mode: CameraMode): PhaseLimits {
   }
   return {
     minDistance: 5.5,
-    maxDistance: 24,
+    maxDistance: isPortrait ? 28 : 24,
     minPolarAngle: 0.35,
     maxPolarAngle: Math.PI / 2.25,
     enablePan: true,
     enableZoom: true,
     rotateSpeed: 0.65,
   }
+}
+
+function computeOverviewPos(
+  basePos: THREE.Vector3,
+  target: THREE.Vector3,
+  isPortrait: boolean,
+  out: THREE.Vector3,
+): THREE.Vector3 {
+  if (!isPortrait) {
+    return out.copy(basePos)
+  }
+  return out
+    .copy(basePos)
+    .sub(target)
+    .multiplyScalar(PORTRAIT_OVERVIEW_SCALE)
+    .add(target)
 }
 
 /**
@@ -97,6 +115,7 @@ export function CameraRig() {
   const goalTargetRef = useRef(new THREE.Vector3(...DEFAULT_CAMERA.target))
   const scrollPosRef = useRef(new THREE.Vector3())
   const scrollTargetRef = useRef(new THREE.Vector3())
+  const overviewScaledPosRef = useRef(new THREE.Vector3())
   const panOffsetRef = useRef(new THREE.Vector3())
   const scratchDirRef = useRef(new THREE.Vector3())
   const lastRequestIdRef = useRef(0)
@@ -147,8 +166,19 @@ export function CameraRig() {
 
     // Overview / Zone focus
     const zoneDef = ZONES.find((z) => z.id === activeZone) ?? ZONES[0]
-    goalPosRef.current.set(...zoneDef.cameraPos)
+    const isPortraitViewport =
+      typeof window !== 'undefined' &&
+      (window.innerWidth < window.innerHeight || window.innerWidth < 768)
     goalTargetRef.current.set(...zoneDef.cameraTarget)
+    goalPosRef.current.set(...zoneDef.cameraPos)
+    if (isPortraitViewport && activeZone === 'all') {
+      computeOverviewPos(
+        goalPosRef.current,
+        goalTargetRef.current,
+        true,
+        goalPosRef.current,
+      )
+    }
     isTransitioningRef.current = true
   }, [
     is3DActive,
@@ -160,10 +190,30 @@ export function CameraRig() {
   ])
 
   useFrame((state, rawDelta) => {
+    if (typeof document !== 'undefined' && document.hidden) return
     const controls = controlsRef.current
     if (!controls) return
     const activeCamera = state.camera
     const dt = Math.min(rawDelta, 0.05)
+    const isPortrait =
+      state.size.width < state.size.height || state.size.width < 768
+
+    // Adapt FOV smoothly for portrait/mobile screens so the full 16x12 dining room fits cleanly
+    if ('fov' in activeCamera && typeof activeCamera.fov === 'number') {
+      const persp = activeCamera as THREE.PerspectiveCamera
+      const targetFov = isPortrait ? PORTRAIT_FOV : DEFAULT_CAMERA.fov
+      if (Math.abs(persp.fov - targetFov) > 0.05) {
+        persp.fov = THREE.MathUtils.damp(persp.fov, targetFov, 6, dt)
+        persp.updateProjectionMatrix()
+      }
+    }
+
+    const activeOverviewPos = computeOverviewPos(
+      OVERVIEW_POS,
+      OVERVIEW_TARGET,
+      isPortrait,
+      overviewScaledPosRef.current,
+    )
 
     // Snap camera to initial scroll-accurate pose on very first frame so there is no initial swoop flash
     if (!initializedRef.current) {
@@ -172,10 +222,14 @@ export function CameraRig() {
       const e0 = t0 * t0 * (3 - 2 * t0)
       controls.enableDamping = false
       controls.minDistance = 0.01
-      controls.maxDistance = 30
+      controls.maxDistance = 32
       controls.minPolarAngle = 0.15
       controls.maxPolarAngle = Math.PI * 0.72
-      activeCamera.position.lerpVectors(HERO_CAMERA.position, OVERVIEW_POS, e0)
+      activeCamera.position.lerpVectors(
+        HERO_CAMERA.position,
+        activeOverviewPos,
+        e0,
+      )
       controls.target.lerpVectors(HERO_CAMERA.target, OVERVIEW_TARGET, e0)
       controls.update()
       return
@@ -193,7 +247,7 @@ export function CameraRig() {
       const bz = Math.cos(elapsed * 0.24) * 0.12 * breathWeight
 
       scrollPosRef.current
-        .lerpVectors(HERO_CAMERA.position, OVERVIEW_POS, eased)
+        .lerpVectors(HERO_CAMERA.position, activeOverviewPos, eased)
         .add(panOffsetRef.current.set(bx, by, bz))
       scrollTargetRef.current.lerpVectors(
         HERO_CAMERA.target,
@@ -203,7 +257,7 @@ export function CameraRig() {
 
       controls.enableDamping = false
       controls.minDistance = 0.5
-      controls.maxDistance = 30
+      controls.maxDistance = 32
       controls.minPolarAngle = 0.15
       controls.maxPolarAngle = Math.PI * 0.72
 
@@ -222,7 +276,7 @@ export function CameraRig() {
     }
 
     // === INTERACTIVE 3D MODE (is3DActive === true) ===
-    const limits = getPhaseLimits(cameraMode)
+    const limits = getPhaseLimits(cameraMode, isPortrait)
 
     if (isTransitioningRef.current) {
       // Single source of truth during flight: disable OrbitControls' internal damping

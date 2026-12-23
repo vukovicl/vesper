@@ -19,6 +19,7 @@ import {
   alignToFloorPlanSmooth,
   getFloorPlanAnchorY,
 } from '../utils/scrollController.ts'
+import { soundEngine } from '../utils/soundEngine.ts'
 
 const RESERVATIONS_STORAGE_KEY = 'vesper_reservations_v1'
 
@@ -69,6 +70,8 @@ export interface BookingState {
   activePassReservationId: string | null
   /** My Bookings drawer open state */
   isMyBookingsOpen: boolean
+  /** Session-only ambient audio state (always starts muted/false on page load) */
+  isAudioEnabled: boolean
   /** Transient top notification banner */
   toast: ToastNotification | null
 }
@@ -108,6 +111,7 @@ export interface BookingActions {
   viewReservationPass: (reservationId: string) => void
   focusReservationIn3D: (reservation: UserReservation) => void
   cancelReservation: (reservationId: string) => void
+  toggleAudio: () => void
   dismissToast: () => void
 }
 
@@ -199,6 +203,7 @@ let state: BookingState = {
   isBookingDrawerOpen: false,
   activePassReservationId: null,
   isMyBookingsOpen: false,
+  isAudioEnabled: false,
   toast: null,
 }
 
@@ -338,6 +343,9 @@ export const bookingActions: BookingActions = {
     const nextAmbience = state.hasManualAmbienceOverride
       ? state.ambienceMode
       : getSuggestedAmbience(timeSlot)
+    if (nextAmbience !== state.ambienceMode) {
+      soundEngine.setAmbience(nextAmbience)
+    }
     if (!state.is3DActive && heroTransitionRef.current > 0.72) {
       alignScrollToFloorPlan()
     }
@@ -431,9 +439,12 @@ export const bookingActions: BookingActions = {
         ? table.zone
         : state.activeZone
 
+    soundEngine.playTableSelect()
+
     // 1-click activation: activates 3D mode AND selects + focuses the table simultaneously
     updateState({
       is3DActive: true,
+      isFloorPlanVisible: true,
       activeZone: nextZone,
       selectedTableId: tableId,
       focusedTableId: null,
@@ -464,6 +475,7 @@ export const bookingActions: BookingActions = {
     const nextTable = list[nextIdx]
 
     cancelPendingUnhover()
+    soundEngine.playTableSelect()
 
     // Preserve Seat POV mode if guest is already seated, otherwise stay in 3/4 Table Focus
     const nextCameraMode: CameraMode =
@@ -523,6 +535,10 @@ export const bookingActions: BookingActions = {
   },
 
   setAmbienceMode(ambienceMode) {
+    if (ambienceMode !== state.ambienceMode) {
+      soundEngine.setAmbience(ambienceMode)
+      soundEngine.playModeSwitch()
+    }
     updateState({
       ambienceMode,
       hasManualAmbienceOverride: true,
@@ -530,9 +546,12 @@ export const bookingActions: BookingActions = {
   },
 
   toggleAmbienceMode() {
+    const next =
+      state.ambienceMode === 'candlelight' ? 'golden-hour' : 'candlelight'
+    soundEngine.setAmbience(next)
+    soundEngine.playModeSwitch()
     updateState({
-      ambienceMode:
-        state.ambienceMode === 'candlelight' ? 'golden-hour' : 'candlelight',
+      ambienceMode: next,
       hasManualAmbienceOverride: true,
     })
   },
@@ -547,6 +566,7 @@ export const bookingActions: BookingActions = {
   enterSeatView() {
     if (!state.selectedTableId) return
     cancelPendingUnhover()
+    soundEngine.playModeSwitch()
     updateState({
       is3DActive: true,
       cameraMode: 'pov',
@@ -558,6 +578,7 @@ export const bookingActions: BookingActions = {
   },
 
   exitSeatView() {
+    soundEngine.playModeSwitch()
     if (!state.selectedTableId) {
       updateState({
         cameraMode: 'overview',
@@ -704,6 +725,7 @@ export const bookingActions: BookingActions = {
   confirmReservation(reservation) {
     const nextReservations = [reservation, ...state.userReservations]
     persistReservations(nextReservations)
+    soundEngine.playBookingConfirmed()
     updateState({
       userReservations: nextReservations,
       selectedTableId: null,
@@ -762,6 +784,9 @@ export const bookingActions: BookingActions = {
     const nextAmbience = state.hasManualAmbienceOverride
       ? state.ambienceMode
       : getSuggestedAmbience(reservation.timeSlot)
+    if (nextAmbience !== state.ambienceMode) {
+      soundEngine.setAmbience(nextAmbience)
+    }
     const matchingFilter: GuestFilter =
       reservation.partySize === 2 ||
       reservation.partySize === 4 ||
@@ -810,6 +835,17 @@ export const bookingActions: BookingActions = {
         state.focusedTableId === target.tableId ? null : state.focusedTableId,
       filterChangeTick: state.filterChangeTick + 1,
       toast,
+    })
+  },
+
+  toggleAudio() {
+    const next = !state.isAudioEnabled
+    soundEngine.setAmbience(state.ambienceMode)
+    updateState({ isAudioEnabled: next })
+    void soundEngine.setEnabled(next).then((actual) => {
+      if (actual !== state.isAudioEnabled) {
+        updateState({ isAudioEnabled: actual })
+      }
     })
   },
 

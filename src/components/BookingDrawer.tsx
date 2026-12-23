@@ -224,7 +224,7 @@ function BookingForm({
       </div>
 
       {/* Scrollable Body */}
-      <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5">
+      <div className="flex-1 space-y-6 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
         {/* Compact Party Size Selector when global filter is set to ALL */}
         {partySizeFilter === 'all' && (
           <section
@@ -528,7 +528,7 @@ function BookingForm({
       </div>
 
       {/* 4. Sticky Submit Footer */}
-      <div className="border-t border-[#C8A26A]/20 bg-[#120F0E]/96 px-6 py-4">
+      <div className="border-t border-[#C8A26A]/20 bg-[#120F0E]/96 px-5 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:px-6">
         <button
           type="submit"
           disabled={submitting}

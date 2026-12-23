@@ -1,7 +1,19 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef } from 'react'
+import {
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import * as THREE from 'three'
+import {
+  SceneErrorBoundary,
+  WebGLFallbackCard,
+} from '../components/SceneErrorBoundary.tsx'
 import { DEFAULT_CAMERA, PALETTE } from '../data/tables.ts'
+import { useViewportMode } from '../hooks/useViewportMode.ts'
 import {
   bookingActions,
   getBookingState,
@@ -21,7 +33,13 @@ import { TablesLayer } from './TableUnit.tsx'
 /**
  * Smooth ~1.2s damped architectural lighting rig transitioning between Golden Hour and Candlelight.
  */
-function SceneLighting({ ambienceMode }: { ambienceMode: AmbienceMode }) {
+function SceneLighting({
+  ambienceMode,
+  isMobile,
+}: {
+  ambienceMode: AmbienceMode
+  isMobile: boolean
+}) {
   const sunLightRef = useRef<THREE.DirectionalLight>(null)
   const fillLightRef = useRef<THREE.DirectionalLight>(null)
   const hemiLightRef = useRef<THREE.HemisphereLight>(null)
@@ -47,6 +65,7 @@ function SceneLighting({ ambienceMode }: { ambienceMode: AmbienceMode }) {
   )
 
   useFrame((_, delta) => {
+    if (typeof document !== 'undefined' && document.hidden) return
     const dt = Math.min(delta, 0.1)
     // lambda = 2.6 yields a cinematic ~1.2s smooth exponential ease
     const lambda = 2.6
@@ -170,7 +189,7 @@ function SceneLighting({ ambienceMode }: { ambienceMode: AmbienceMode }) {
         intensity={0.08}
         color="#4A5578"
         castShadow
-        shadow-mapSize={[2048, 2048]}
+        shadow-mapSize={isMobile ? [1024, 1024] : [2048, 2048]}
         shadow-camera-left={-11}
         shadow-camera-right={11}
         shadow-camera-top={11}
@@ -336,8 +355,43 @@ export function RestaurantScene() {
     enter3DMode,
     backToFloorPlan,
   } = useBookingStore()
+  const { isMobile, isTouchOnly } = useViewportMode()
+  const [contextLost, setContextLost] = useState(false)
+  const [canvasKey, setCanvasKey] = useState(0)
+  const cleanupContextListenersRef = useRef<(() => void) | null>(null)
 
-  // Synchronous 1-gesture Click & Drag activation: enables OrbitControls BEFORE bubble phase
+  const handleReloadCanvas = useCallback(() => {
+    cleanupContextListenersRef.current?.()
+    cleanupContextListenersRef.current = null
+    setContextLost(false)
+    setCanvasKey((k) => k + 1)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      cleanupContextListenersRef.current?.()
+      cleanupContextListenersRef.current = null
+    }
+  }, [])
+
+  const attachContextListeners = useCallback((dom: HTMLCanvasElement) => {
+    cleanupContextListenersRef.current?.()
+    const onContextLost = (event: Event) => {
+      event.preventDefault()
+      setContextLost(true)
+    }
+    const onContextRestored = () => {
+      setContextLost(false)
+    }
+    dom.addEventListener('webglcontextlost', onContextLost, false)
+    dom.addEventListener('webglcontextrestored', onContextRestored, false)
+    cleanupContextListenersRef.current = () => {
+      dom.removeEventListener('webglcontextlost', onContextLost, false)
+      dom.removeEventListener('webglcontextrestored', onContextRestored, false)
+    }
+  }, [])
+
+  // Synchronous 1-gesture Click & Drag activation for mouse ONLY (preserves native touch scroll)
   const handlePointerDownCapture = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (
       !isFloorPlanVisible ||
@@ -354,50 +408,66 @@ export function RestaurantScene() {
     enter3DMode({ skipScrollAlign: true })
   }
 
-  return (
-    <div
-      className="relative h-[100dvh] w-full bg-[#0E0C0B]"
-      style={{ touchAction: is3DActive ? 'none' : 'pan-y' }}
-      onPointerDownCapture={handlePointerDownCapture}
-      role="region"
-      aria-label="Interactive 3D floorplan of VESPER dining room"
-    >
-      <Canvas
-        shadows="soft"
-        dpr={[1, 2]}
-        camera={{
-          position: DEFAULT_CAMERA.position,
-          fov: DEFAULT_CAMERA.fov,
-          near: 0.3,
-          far: 90,
-        }}
-        gl={{
-          antialias: true,
-          powerPreference: 'high-performance',
-          toneMapping: THREE.ACESFilmicToneMapping,
-          toneMappingExposure: 1.14,
-        }}
-        onPointerMissed={() => {
-          if (!is3DActive) {
-            if (heroTransitionRef.current > 0.78) {
-              enter3DMode()
-            }
-            return
-          }
-          if (!isSeatView && !isBookingDrawerOpen && !isMyBookingsOpen) {
-            backToFloorPlan()
-          }
-        }}
-      >
-        <color attach="background" args={[PALETTE.background]} />
-        <fog attach="fog" args={[PALETTE.background, 27, 50]} />
+  if (contextLost) {
+    return (
+      <WebGLFallbackCard
+        reason="The WebGL graphics context was interrupted. Reload the 3D dining room or explore our tasting menus below."
+        onReload={handleReloadCanvas}
+      />
+    )
+  }
 
-        <SceneLighting ambienceMode={ambienceMode} />
-        <Architecture ambienceMode={ambienceMode} />
-        <TablesLayer />
-        <CameraRig />
-        <HoverResync />
-      </Canvas>
-    </div>
+  return (
+    <SceneErrorBoundary onReset={handleReloadCanvas}>
+      <div
+        className="relative h-[100dvh] w-full bg-[#0E0C0B]"
+        style={{ touchAction: is3DActive ? 'none' : 'pan-y' }}
+        onPointerDownCapture={handlePointerDownCapture}
+        role="region"
+        aria-label="Interactive 3D floorplan of VESPER dining room"
+      >
+        <Canvas
+          key={canvasKey}
+          shadows="soft"
+          dpr={isMobile ? [1, 1.5] : [1, 2]}
+          camera={{
+            position: DEFAULT_CAMERA.position,
+            fov: DEFAULT_CAMERA.fov,
+            near: 0.3,
+            far: 90,
+          }}
+          gl={{
+            antialias: true,
+            powerPreference: 'high-performance',
+            toneMapping: THREE.ACESFilmicToneMapping,
+            toneMappingExposure: 1.14,
+          }}
+          onCreated={({ gl }) => {
+            attachContextListeners(gl.domElement)
+          }}
+          onPointerMissed={() => {
+            if (!is3DActive) {
+              // On touch devices, avoid locking 3D on stray background taps — use explicit button or table tap
+              if (!isTouchOnly && heroTransitionRef.current > 0.78) {
+                enter3DMode()
+              }
+              return
+            }
+            if (!isSeatView && !isBookingDrawerOpen && !isMyBookingsOpen) {
+              backToFloorPlan()
+            }
+          }}
+        >
+          <color attach="background" args={[PALETTE.background]} />
+          <fog attach="fog" args={[PALETTE.background, 27, 50]} />
+
+          <SceneLighting ambienceMode={ambienceMode} isMobile={isMobile} />
+          <Architecture ambienceMode={ambienceMode} isMobile={isMobile} />
+          <TablesLayer />
+          <CameraRig />
+          <HoverResync />
+        </Canvas>
+      </div>
+    </SceneErrorBoundary>
   )
 }
