@@ -1,3 +1,5 @@
+import { BookingDrawer } from './components/BookingDrawer.tsx'
+import { MyBookingsDrawer } from './components/MyBookingsDrawer.tsx'
 import { TableActionPanel } from './components/TableActionPanel.tsx'
 import { ToastBanner } from './components/ToastBanner.tsx'
 import { TopBar } from './components/TopBar.tsx'
@@ -14,6 +16,8 @@ export default function App() {
       </main>
       <TableActionPanel />
       <ZoneNav />
+      <BookingDrawer />
+      <MyBookingsDrawer />
     </div>
   )
 }

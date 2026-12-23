@@ -19,8 +19,13 @@ const POV_ORBIT_DISTANCE = 0.16
 
 export function CameraRig() {
   const controlsRef = useRef<OrbitControlsImpl | null>(null)
-  const { activeZone, selectedTableId, cameraMode, cameraRequestId } =
-    useBookingStore()
+  const {
+    activeZone,
+    selectedTableId,
+    focusedTableId,
+    cameraMode,
+    cameraRequestId,
+  } = useBookingStore()
 
   const isTransitioningRef = useRef(false)
   const goalPosRef = useRef(new THREE.Vector3(...DEFAULT_CAMERA.position))
@@ -29,12 +34,14 @@ export function CameraRig() {
   const scratchDirRef = useRef(new THREE.Vector3())
   const lastRequestIdRef = useRef(0)
 
-  // Compute destination camera pose whenever zone, selected table, or camera mode changes
+  // Compute destination camera pose whenever zone, selected/focused table, or camera mode changes
   useEffect(() => {
     if (cameraRequestId === 0 || cameraRequestId === lastRequestIdRef.current) {
       return
     }
     lastRequestIdRef.current = cameraRequestId
+
+    const targetTableId = selectedTableId ?? focusedTableId
 
     if (cameraMode === 'pov' && selectedTableId) {
       const table = TABLES.find((t) => t.id === selectedTableId)
@@ -53,8 +60,8 @@ export function CameraRig() {
       }
     }
 
-    if (cameraMode === 'table-focus' && selectedTableId) {
-      const table = TABLES.find((t) => t.id === selectedTableId)
+    if (cameraMode === 'table-focus' && targetTableId) {
+      const table = TABLES.find((t) => t.id === targetTableId)
       if (table) {
         goalPosRef.current.set(...table.cameraPos)
         goalTargetRef.current.set(...table.cameraTarget)
@@ -68,7 +75,7 @@ export function CameraRig() {
     goalPosRef.current.set(...zoneDef.cameraPos)
     goalTargetRef.current.set(...zoneDef.cameraTarget)
     isTransitioningRef.current = true
-  }, [activeZone, selectedTableId, cameraMode, cameraRequestId])
+  }, [activeZone, selectedTableId, focusedTableId, cameraMode, cameraRequestId])
 
   useFrame((state, delta) => {
     const controls = controlsRef.current

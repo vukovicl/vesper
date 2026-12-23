@@ -22,15 +22,55 @@ export type TableVisualStatus =
   | 'occupied'
   | 'incompatible'
 
+export type TastingMenuId = 'seasonal-7' | 'omakase-9' | 'vault-grand'
+
+export type PairingOptionId = 'none' | 'wine' | 'botanical'
+
+export type OccasionOption =
+  | 'None'
+  | 'Anniversary'
+  | 'Birthday'
+  | 'Business'
+  | 'Proposal'
+
 export type Vec3 = [number, number, number]
+
+export interface TastingMenuOption {
+  id: TastingMenuId
+  name: string
+  pricePerGuest: number
+  description: string
+  recommendedZones: readonly ZoneId[]
+}
+
+export interface PairingOption {
+  id: PairingOptionId
+  name: string
+  pricePerGuest: number
+  subtitle: string
+}
 
 export interface UserReservation {
   id: string
+  code: string
   tableId: string
+  tableLabel: string
+  zone: ZoneId
   date: string
   timeSlot: TimeSlot
   partySize: PartySize
-  guestName?: string
+  menuId: TastingMenuId
+  menuName: string
+  menuPricePerGuest: number
+  pairingId: PairingOptionId
+  pairingName: string
+  pairingPricePerGuest: number
+  totalEstimate: number
+  guestName: string
+  guestEmail: string
+  guestPhone?: string
+  occasion: OccasionOption
+  dietaryNotes?: string
   createdAt: string
 }
 

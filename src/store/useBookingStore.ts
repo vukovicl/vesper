@@ -23,6 +23,8 @@ export interface BookingState {
   partySize: PartySize
   activeZone: ZoneFilter
   selectedTableId: string | null
+  /** Optional non-selectable table ID focused in 3D from My Bookings */
+  focusedTableId: string | null
   hoveredTableId: string | null
   ambienceMode: AmbienceMode
   hasManualAmbienceOverride: boolean
@@ -31,10 +33,16 @@ export interface BookingState {
   isSeatView: boolean
   /** Monotonic counter incremented when a programmatic camera transition is requested */
   cameraRequestId: number
-  /** Monotonic counter incremented when date/time/party/zone changes (drives 3D availability pulse) */
+  /** Monotonic counter incremented when date/time/party/zone/reservations change */
   filterChangeTick: number
   /** Persisted user reservations (loaded from localStorage) */
   userReservations: UserReservation[]
+  /** Booking drawer open state */
+  isBookingDrawerOpen: boolean
+  /** Reservation ID currently displayed inside ReservationPass */
+  activePassReservationId: string | null
+  /** My Bookings drawer open state */
+  isMyBookingsOpen: boolean
   /** Transient top notification banner */
   toast: ToastNotification | null
 }
@@ -53,7 +61,15 @@ export interface BookingActions {
   exitSeatView: () => void
   backToFloorPlan: () => void
   resetView: () => void
-  addReservation: (reservation: UserReservation) => void
+  openBookingDrawer: () => void
+  closeBookingDrawer: () => void
+  confirmReservation: (reservation: UserReservation) => void
+  returnToFloorPlanFromPass: () => void
+  openMyBookings: () => void
+  closeMyBookings: () => void
+  viewReservationPass: (reservationId: string) => void
+  focusReservationIn3D: (reservation: UserReservation) => void
+  cancelReservation: (reservationId: string) => void
   dismissToast: () => void
 }
 
@@ -79,6 +95,7 @@ function loadStoredReservations(): UserReservation[] {
         typeof item === 'object' &&
         item !== null &&
         typeof (item as UserReservation).id === 'string' &&
+        typeof (item as UserReservation).code === 'string' &&
         typeof (item as UserReservation).tableId === 'string' &&
         typeof (item as UserReservation).date === 'string' &&
         typeof (item as UserReservation).timeSlot === 'string',
@@ -113,6 +130,7 @@ let state: BookingState = {
   partySize: 2,
   activeZone: 'all',
   selectedTableId: null,
+  focusedTableId: null,
   hoveredTableId: null,
   ambienceMode: 'candlelight',
   hasManualAmbienceOverride: false,
@@ -121,6 +139,9 @@ let state: BookingState = {
   cameraRequestId: 0,
   filterChangeTick: 0,
   userReservations: loadStoredReservations(),
+  isBookingDrawerOpen: false,
+  activePassReservationId: null,
+  isMyBookingsOpen: false,
   toast: null,
 }
 
@@ -160,19 +181,29 @@ function scheduleToast(message: string): ToastNotification {
 
 /**
  * Validates the currently selected table against updated filter params.
- * If invalid, exits Seat POV / Table Focus cleanly and returns a subtle toast.
+ * If invalid, exits Seat POV / Table Focus & closes Booking Drawer with a subtle toast.
  */
 function guardSelectionAfterFilterChange(
   nextDate: string,
   nextTimeSlot: TimeSlot,
   nextPartySize: PartySize,
   nextReservations: UserReservation[],
-): Pick<BookingState, 'selectedTableId' | 'cameraMode' | 'cameraRequestId' | 'toast'> {
+): Pick<
+  BookingState,
+  | 'selectedTableId'
+  | 'focusedTableId'
+  | 'cameraMode'
+  | 'cameraRequestId'
+  | 'isBookingDrawerOpen'
+  | 'toast'
+> {
   if (!state.selectedTableId) {
     return {
       selectedTableId: null,
+      focusedTableId: null,
       cameraMode: state.cameraMode,
       cameraRequestId: state.cameraRequestId,
+      isBookingDrawerOpen: state.isBookingDrawerOpen,
       toast: state.toast,
     }
   }
@@ -191,8 +222,10 @@ function guardSelectionAfterFilterChange(
   if (isStillAvailable) {
     return {
       selectedTableId: state.selectedTableId,
+      focusedTableId: null,
       cameraMode: state.cameraMode,
       cameraRequestId: state.cameraRequestId,
+      isBookingDrawerOpen: state.isBookingDrawerOpen,
       toast: state.toast,
     }
   }
@@ -203,8 +236,10 @@ function guardSelectionAfterFilterChange(
 
   return {
     selectedTableId: null,
+    focusedTableId: null,
     cameraMode: 'overview',
     cameraRequestId: state.cameraRequestId + 1,
+    isBookingDrawerOpen: state.activePassReservationId !== null,
     toast,
   }
 }
@@ -264,7 +299,10 @@ export const bookingActions: BookingActions = {
     updateState({
       activeZone,
       selectedTableId: null,
+      focusedTableId: null,
       hoveredTableId: null,
+      isBookingDrawerOpen: false,
+      activePassReservationId: null,
       cameraMode: 'overview',
       cameraRequestId: state.cameraRequestId + 1,
       filterChangeTick: state.filterChangeTick + 1,
@@ -278,6 +316,9 @@ export const bookingActions: BookingActions = {
       }
       updateState({
         selectedTableId: null,
+        focusedTableId: null,
+        isBookingDrawerOpen: false,
+        activePassReservationId: null,
         cameraMode: 'overview',
         cameraRequestId: state.cameraRequestId + 1,
       })
@@ -300,7 +341,6 @@ export const bookingActions: BookingActions = {
       return
     }
 
-    // If clicking an available table outside the currently filtered zone, switch zone seamlessly
     const nextZone =
       state.activeZone !== 'all' && state.activeZone !== table.zone
         ? table.zone
@@ -309,7 +349,10 @@ export const bookingActions: BookingActions = {
     updateState({
       activeZone: nextZone,
       selectedTableId: tableId,
+      focusedTableId: null,
       hoveredTableId: null,
+      isMyBookingsOpen: false,
+      activePassReservationId: null,
       cameraMode: 'table-focus',
       cameraRequestId: state.cameraRequestId + 1,
     })
@@ -347,6 +390,8 @@ export const bookingActions: BookingActions = {
     updateState({
       cameraMode: 'pov',
       hoveredTableId: null,
+      isBookingDrawerOpen: false,
+      isMyBookingsOpen: false,
       cameraRequestId: state.cameraRequestId + 1,
     })
   },
@@ -368,7 +413,10 @@ export const bookingActions: BookingActions = {
   backToFloorPlan() {
     updateState({
       selectedTableId: null,
+      focusedTableId: null,
       hoveredTableId: null,
+      isBookingDrawerOpen: false,
+      activePassReservationId: null,
       cameraMode: 'overview',
       cameraRequestId: state.cameraRequestId + 1,
     })
@@ -378,25 +426,135 @@ export const bookingActions: BookingActions = {
     updateState({
       activeZone: 'all',
       selectedTableId: null,
+      focusedTableId: null,
       hoveredTableId: null,
+      isBookingDrawerOpen: false,
+      activePassReservationId: null,
+      isMyBookingsOpen: false,
       cameraMode: 'overview',
       cameraRequestId: state.cameraRequestId + 1,
     })
   },
 
-  addReservation(reservation) {
-    const nextReservations = [...state.userReservations, reservation]
+  openBookingDrawer() {
+    if (!state.selectedTableId) return
+    const exitingPov = state.cameraMode === 'pov'
+    updateState({
+      isBookingDrawerOpen: true,
+      activePassReservationId: null,
+      isMyBookingsOpen: false,
+      hoveredTableId: null,
+      cameraMode: 'table-focus',
+      cameraRequestId: exitingPov
+        ? state.cameraRequestId + 1
+        : state.cameraRequestId,
+    })
+  },
+
+  closeBookingDrawer() {
+    updateState({
+      isBookingDrawerOpen: false,
+      activePassReservationId: null,
+    })
+  },
+
+  confirmReservation(reservation) {
+    const nextReservations = [reservation, ...state.userReservations]
     persistReservations(nextReservations)
-    const guarded = guardSelectionAfterFilterChange(
-      state.date,
-      state.timeSlot,
-      state.partySize,
-      nextReservations,
-    )
+    // Clear selectedTableId so the 3D table immediately flips to 'occupied' with its Reserved tent,
+    // while keeping focusedTableId so the camera stays gracefully framed on that table until user returns.
     updateState({
       userReservations: nextReservations,
+      selectedTableId: null,
+      focusedTableId: reservation.tableId,
+      isBookingDrawerOpen: true,
+      activePassReservationId: reservation.id,
       filterChangeTick: state.filterChangeTick + 1,
-      ...guarded,
+    })
+  },
+
+  returnToFloorPlanFromPass() {
+    updateState({
+      isBookingDrawerOpen: false,
+      activePassReservationId: null,
+      selectedTableId: null,
+      focusedTableId: null,
+      cameraMode: 'overview',
+      cameraRequestId: state.cameraRequestId + 1,
+    })
+  },
+
+  openMyBookings() {
+    const exitingPov = state.cameraMode === 'pov'
+    updateState({
+      isMyBookingsOpen: true,
+      isBookingDrawerOpen: false,
+      activePassReservationId: null,
+      hoveredTableId: null,
+      cameraMode: exitingPov ? 'overview' : state.cameraMode,
+      cameraRequestId: exitingPov
+        ? state.cameraRequestId + 1
+        : state.cameraRequestId,
+    })
+  },
+
+  closeMyBookings() {
+    updateState({ isMyBookingsOpen: false })
+  },
+
+  viewReservationPass(reservationId) {
+    const target = state.userReservations.find((r) => r.id === reservationId)
+    if (!target) return
+    updateState({
+      isMyBookingsOpen: false,
+      isBookingDrawerOpen: true,
+      activePassReservationId: reservationId,
+    })
+  },
+
+  focusReservationIn3D(reservation) {
+    const nextAmbience = state.hasManualAmbienceOverride
+      ? state.ambienceMode
+      : getSuggestedAmbience(reservation.timeSlot)
+    updateState({
+      date: reservation.date,
+      timeSlot: reservation.timeSlot,
+      partySize: reservation.partySize,
+      activeZone: reservation.zone,
+      ambienceMode: nextAmbience,
+      selectedTableId: null,
+      focusedTableId: reservation.tableId,
+      isMyBookingsOpen: false,
+      isBookingDrawerOpen: false,
+      activePassReservationId: null,
+      cameraMode: 'table-focus',
+      cameraRequestId: state.cameraRequestId + 1,
+      filterChangeTick: state.filterChangeTick + 1,
+    })
+  },
+
+  cancelReservation(reservationId) {
+    const target = state.userReservations.find((r) => r.id === reservationId)
+    if (!target) return
+    const nextReservations = state.userReservations.filter(
+      (r) => r.id !== reservationId,
+    )
+    persistReservations(nextReservations)
+
+    const closingPass = state.activePassReservationId === reservationId
+    const toast = scheduleToast(
+      `Reservation ${target.code} cancelled — Table ${target.tableId} is available again`,
+    )
+
+    updateState({
+      userReservations: nextReservations,
+      activePassReservationId: closingPass ? null : state.activePassReservationId,
+      isBookingDrawerOpen: closingPass ? false : state.isBookingDrawerOpen,
+      isMyBookingsOpen: nextReservations.length > 0 ? state.isMyBookingsOpen : false,
+      focusedTableId:
+        state.focusedTableId === target.tableId ? null : state.focusedTableId,
+      filterChangeTick: state.filterChangeTick + 1,
+      toast,
     })
   },
 

@@ -1,4 +1,4 @@
-import { Calendar, Clock, Flame, Sun, Users } from 'lucide-react'
+import { BookmarkCheck, Calendar, Clock, Flame, Sun, Users } from 'lucide-react'
 import { useId } from 'react'
 import { PARTY_SIZES, TIME_SLOTS } from '../data/tables.ts'
 import { useBookingStore } from '../store/useBookingStore.ts'
@@ -26,10 +26,13 @@ export function TopBar() {
     timeSlot,
     partySize,
     ambienceMode,
+    userReservations,
+    isMyBookingsOpen,
     setDate,
     setTimeSlot,
     setPartySize,
     setAmbienceMode,
+    openMyBookings,
     resetView,
   } = useBookingStore()
 
@@ -151,39 +154,53 @@ export function TopBar() {
         </div>
       </div>
 
-      {/* Right: Ambience Lighting Mode Switcher */}
-      <div
-        role="group"
-        aria-label="Room lighting ambience"
-        className="pointer-events-auto order-2 flex items-center rounded-full border border-[#C8A26A]/20 bg-[#14110F]/80 p-1 shadow-[0_12px_36px_rgba(0,0,0,0.5)] backdrop-blur-md xl:order-3"
-      >
-        <button
-          type="button"
-          aria-pressed={ambienceMode === 'golden-hour'}
-          onClick={() => setAmbienceMode('golden-hour')}
-          className={`flex min-h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 font-mono text-[10px] tracking-[0.14em] transition-colors ${
-            ambienceMode === 'golden-hour'
-              ? 'bg-[#C8A26A] font-medium text-[#0E0C0B]'
-              : 'text-[#C9BEB0] hover:text-[#F4EFEA]'
-          }`}
-        >
-          <Sun className="h-3 w-3" aria-hidden="true" />
-          <span>GOLDEN HOUR</span>
-        </button>
+      {/* Right: Saved Bookings Pill + Ambience Lighting Mode Switcher */}
+      <div className="pointer-events-auto order-2 flex items-center gap-2 xl:order-3">
+        {userReservations.length > 0 && (
+          <button
+            type="button"
+            aria-expanded={isMyBookingsOpen}
+            onClick={openMyBookings}
+            className="flex min-h-9 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-[#C8A26A]/45 bg-[#1c1612]/88 px-3.5 font-mono text-[10px] font-medium tracking-[0.14em] text-[#FFF1D6] shadow-[0_12px_36px_rgba(0,0,0,0.5)] backdrop-blur-md transition-colors hover:border-[#C8A26A] hover:bg-[#C8A26A] hover:text-[#0E0C0B]"
+          >
+            <BookmarkCheck className="h-3.5 w-3.5 text-[#C8A26A]" aria-hidden="true" />
+            <span>BOOKINGS ({userReservations.length})</span>
+          </button>
+        )}
 
-        <button
-          type="button"
-          aria-pressed={ambienceMode === 'candlelight'}
-          onClick={() => setAmbienceMode('candlelight')}
-          className={`flex min-h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 font-mono text-[10px] tracking-[0.14em] transition-colors ${
-            ambienceMode === 'candlelight'
-              ? 'bg-[#FFAE52]/22 text-[#FFF1D6] ring-1 ring-[#FFAE52]/55'
-              : 'text-[#C9BEB0] hover:text-[#F4EFEA]'
-          }`}
+        <div
+          role="group"
+          aria-label="Room lighting ambience"
+          className="flex items-center rounded-full border border-[#C8A26A]/20 bg-[#14110F]/80 p-1 shadow-[0_12px_36px_rgba(0,0,0,0.5)] backdrop-blur-md"
         >
-          <Flame className="h-3 w-3 text-[#FFAE52]" aria-hidden="true" />
-          <span>CANDLELIGHT</span>
-        </button>
+          <button
+            type="button"
+            aria-pressed={ambienceMode === 'golden-hour'}
+            onClick={() => setAmbienceMode('golden-hour')}
+            className={`flex min-h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 font-mono text-[10px] tracking-[0.14em] transition-colors ${
+              ambienceMode === 'golden-hour'
+                ? 'bg-[#C8A26A] font-medium text-[#0E0C0B]'
+                : 'text-[#C9BEB0] hover:text-[#F4EFEA]'
+            }`}
+          >
+            <Sun className="h-3 w-3" aria-hidden="true" />
+            <span>GOLDEN HOUR</span>
+          </button>
+
+          <button
+            type="button"
+            aria-pressed={ambienceMode === 'candlelight'}
+            onClick={() => setAmbienceMode('candlelight')}
+            className={`flex min-h-7 cursor-pointer items-center gap-1.5 rounded-full px-3 font-mono text-[10px] tracking-[0.14em] transition-colors ${
+              ambienceMode === 'candlelight'
+                ? 'bg-[#FFAE52]/22 text-[#FFF1D6] ring-1 ring-[#FFAE52]/55'
+                : 'text-[#C9BEB0] hover:text-[#F4EFEA]'
+            }`}
+          >
+            <Flame className="h-3 w-3 text-[#FFAE52]" aria-hidden="true" />
+            <span>CANDLELIGHT</span>
+          </button>
+        </div>
       </div>
     </header>
   )

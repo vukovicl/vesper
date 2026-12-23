@@ -1,5 +1,5 @@
 import { ArrowLeft, Compass, Eye, Sparkles, X } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { TABLES, ZONE_DISPLAY_NAMES } from '../data/tables.ts'
 import { useBookingStore } from '../store/useBookingStore.ts'
 
@@ -7,26 +7,23 @@ export function TableActionPanel() {
   const {
     selectedTableId,
     isSeatView,
+    isBookingDrawerOpen,
+    isMyBookingsOpen,
     timeSlot,
     partySize,
     enterSeatView,
     exitSeatView,
     backToFloorPlan,
+    openBookingDrawer,
   } = useBookingStore()
-
-  const [reservedKey, setReservedKey] = useState<string | null>(null)
 
   const selectedTable = selectedTableId
     ? TABLES.find((t) => t.id === selectedTableId) ?? null
     : null
 
-  const currentSelectionKey = selectedTable ? `${selectedTable.id}-${timeSlot}` : null
-  const reserveNotice =
-    !isSeatView && currentSelectionKey !== null && reservedKey === currentSelectionKey
-
-  // Allow Escape key to smoothly exit Seat POV or return to Floor Plan
+  // Allow Escape key to smoothly exit Seat POV or return to Floor Plan when no drawer is open
   useEffect(() => {
-    if (!selectedTableId) return
+    if (!selectedTableId || isBookingDrawerOpen || isMyBookingsOpen) return
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       if (isSeatView) {
@@ -37,20 +34,27 @@ export function TableActionPanel() {
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [selectedTableId, isSeatView, exitSeatView, backToFloorPlan])
+  }, [
+    selectedTableId,
+    isSeatView,
+    isBookingDrawerOpen,
+    isMyBookingsOpen,
+    exitSeatView,
+    backToFloorPlan,
+  ])
 
-  if (!selectedTable) return null
+  if (!selectedTable || isBookingDrawerOpen || isMyBookingsOpen) return null
 
   const zoneTitle = ZONE_DISPLAY_NAMES[selectedTable.zone]
 
-  // === SEAT POV FLOATING EXIT BAR ===
+  // === SEAT POV FLOATING BAR (Reserve + Exit Seat View) ===
   if (isSeatView) {
     return (
       <aside
         aria-label="Seat perspective view controls"
         className="pointer-events-none fixed inset-x-0 bottom-0 z-30 flex flex-col items-center gap-2.5 px-4 pb-6 sm:pb-7"
       >
-        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-3 rounded-full border border-[#C8A26A]/35 bg-[#14110F]/86 px-4 py-2 shadow-[0_16px_48px_rgba(0,0,0,0.72)] backdrop-blur-md">
+        <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2.5 rounded-full border border-[#C8A26A]/35 bg-[#14110F]/86 px-4 py-2 shadow-[0_16px_48px_rgba(0,0,0,0.72)] backdrop-blur-md">
           <div className="flex items-center gap-2.5 px-1">
             <Compass className="h-3.5 w-3.5 text-[#C8A26A]" aria-hidden="true" />
             <span className="font-mono text-[11px] tracking-[0.14em] text-[#F4EFEA]">
@@ -60,15 +64,24 @@ export function TableActionPanel() {
               className="hidden h-3.5 w-px bg-[#C8A26A]/25 sm:inline-block"
               aria-hidden="true"
             />
-            <span className="hidden font-mono text-[10px] tracking-[0.12em] text-[#C9BEB0]/80 sm:inline">
+            <span className="hidden font-mono text-[10px] tracking-[0.12em] text-[#C9BEB0]/80 md:inline">
               DRAG TO LOOK AROUND
             </span>
           </div>
 
           <button
             type="button"
-            onClick={exitSeatView}
+            onClick={openBookingDrawer}
             className="flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full bg-[#C8A26A] px-4 font-mono text-[10px] font-medium tracking-[0.16em] text-[#0E0C0B] transition-colors hover:bg-[#d8b47c]"
+          >
+            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>RESERVE THIS TABLE</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={exitSeatView}
+            className="flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[#C8A26A]/40 bg-[#2A2420]/75 px-4 font-mono text-[10px] font-medium tracking-[0.16em] text-[#FFF1D6] transition-colors hover:border-[#C8A26A] hover:bg-[#382e28]"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
             <span>EXIT SEAT VIEW</span>
@@ -136,21 +149,12 @@ export function TableActionPanel() {
 
         <button
           type="button"
-          onClick={() => setReservedKey(currentSelectionKey)}
+          onClick={openBookingDrawer}
           className="flex min-h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-full bg-[#C8A26A] px-4 font-mono text-[11px] font-medium tracking-[0.16em] text-[#0E0C0B] shadow-[0_0_24px_rgba(200,162,106,0.28)] transition-colors hover:bg-[#d8b47c]"
         >
           <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
           <span>RESERVE THIS TABLE</span>
         </button>
-
-        {reserveNotice && (
-          <p
-            role="status"
-            className="rounded-lg border border-[#C8A26A]/25 bg-[#1f1915] px-3 py-2 text-center font-mono text-[10px] tracking-[0.08em] text-[#FFF1D6]"
-          >
-            {selectedTable.id} held for {timeSlot} — Booking Drawer connects in Phase 4.
-          </p>
-        )}
 
         <button
           type="button"

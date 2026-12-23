@@ -239,7 +239,13 @@ function SceneLighting({ ambienceMode }: { ambienceMode: AmbienceMode }) {
 }
 
 export function RestaurantScene() {
-  const { ambienceMode, isSeatView, backToFloorPlan } = useBookingStore()
+  const {
+    ambienceMode,
+    isSeatView,
+    isBookingDrawerOpen,
+    isMyBookingsOpen,
+    backToFloorPlan,
+  } = useBookingStore()
 
   return (
     <div
@@ -263,7 +269,7 @@ export function RestaurantScene() {
           toneMappingExposure: 1.14,
         }}
         onPointerMissed={() => {
-          if (!isSeatView) {
+          if (!isSeatView && !isBookingDrawerOpen && !isMyBookingsOpen) {
             backToFloorPlan()
           }
         }}
