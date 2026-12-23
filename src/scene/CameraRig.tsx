@@ -128,6 +128,20 @@ export function CameraRig() {
     }
   }, [])
 
+  // Override Three.js OrbitControls inline touch-action: none when in Browse Mode
+  // so mobile vertical finger scrolling through Hero -> 3D -> Menus is never blocked.
+  useEffect(() => {
+    const applyTouchAction = () => {
+      const dom = controlsRef.current?.domElement
+      if (!dom) return
+      dom.style.touchAction = is3DActive ? 'none' : 'pan-y'
+      dom.setAttribute('data-interactive-3d', is3DActive ? 'true' : 'false')
+    }
+    applyTouchAction()
+    const rafId = window.requestAnimationFrame(applyTouchAction)
+    return () => window.cancelAnimationFrame(rafId)
+  }, [is3DActive])
+
   // Compute destination pose & align phase limits BEFORE flight begins
   useEffect(() => {
     if (!is3DActive) return

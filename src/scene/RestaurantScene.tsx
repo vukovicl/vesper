@@ -358,7 +358,16 @@ export function RestaurantScene() {
   const { isMobile, isTouchOnly } = useViewportMode()
   const [contextLost, setContextLost] = useState(false)
   const [canvasKey, setCanvasKey] = useState(0)
+  const canvasDomRef = useRef<HTMLCanvasElement | null>(null)
   const cleanupContextListenersRef = useRef<(() => void) | null>(null)
+
+  // Keep canvas inline touch-action in sync with is3DActive even before/after OrbitControls mounts
+  useEffect(() => {
+    const dom = canvasDomRef.current
+    if (!dom) return
+    dom.style.touchAction = is3DActive ? 'none' : 'pan-y'
+    dom.setAttribute('data-interactive-3d', is3DActive ? 'true' : 'false')
+  }, [is3DActive, canvasKey])
 
   const handleReloadCanvas = useCallback(() => {
     cleanupContextListenersRef.current?.()
@@ -421,6 +430,7 @@ export function RestaurantScene() {
     <SceneErrorBoundary onReset={handleReloadCanvas}>
       <div
         className="relative h-[100dvh] w-full bg-[#0E0C0B]"
+        data-interactive-3d={is3DActive ? 'true' : 'false'}
         style={{ touchAction: is3DActive ? 'none' : 'pan-y' }}
         onPointerDownCapture={handlePointerDownCapture}
         role="region"
@@ -430,6 +440,7 @@ export function RestaurantScene() {
           key={canvasKey}
           shadows="soft"
           dpr={isMobile ? [1, 1.5] : [1, 2]}
+          style={{ touchAction: is3DActive ? 'none' : 'pan-y' }}
           camera={{
             position: DEFAULT_CAMERA.position,
             fov: DEFAULT_CAMERA.fov,
@@ -443,12 +454,26 @@ export function RestaurantScene() {
             toneMappingExposure: 1.14,
           }}
           onCreated={({ gl }) => {
+            canvasDomRef.current = gl.domElement
             attachContextListeners(gl.domElement)
+            const active = getBookingState().is3DActive
+            gl.domElement.style.touchAction = active ? 'none' : 'pan-y'
+            gl.domElement.setAttribute(
+              'data-interactive-3d',
+              active ? 'true' : 'false',
+            )
           }}
-          onPointerMissed={() => {
+          onPointerMissed={(e) => {
+            const isTouchEvent =
+              'pointerType' in e && e.pointerType === 'touch'
             if (!is3DActive) {
-              // On touch devices, avoid locking 3D on stray background taps — use explicit button or table tap
-              if (!isTouchOnly && heroTransitionRef.current > 0.78) {
+              // On touch devices, never lock 3D on stray background taps — use explicit CTA or table tap
+              if (
+                !isTouchOnly &&
+                !isMobile &&
+                !isTouchEvent &&
+                heroTransitionRef.current > 0.78
+              ) {
                 enter3DMode()
               }
               return

@@ -888,12 +888,22 @@ export function TableUnit({
         }
         onClick={(e) => {
           e.stopPropagation()
+          // Ignore touch/pointer drag smudges so scrolling over a table never triggers selection
+          if (e.delta > 6) return
           if (isSeatView) return
           if (!is3DActive && heroTransitionRef.current < 0.76) return
           if (isBookable) {
             onSelect(table.id)
           } else if (!is3DActive) {
-            onActivate3D()
+            const isTouchClick =
+              'pointerType' in e.nativeEvent &&
+              (e.nativeEvent as PointerEvent).pointerType === 'touch'
+            const isTouchDevice =
+              typeof window !== 'undefined' &&
+              window.matchMedia('(hover: none)').matches
+            if (!isTouchClick && !isTouchDevice) {
+              onActivate3D()
+            }
           }
         }}
         onPointerOver={(e) => {

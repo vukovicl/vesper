@@ -232,6 +232,21 @@ input[type="date"]::-webkit-clear-button {
   display: none;
 }
 
+/* Override Three.js OrbitControls inline touch-action: none during Browse Mode so mobile vertical scroll is 100% native */
+[data-interactive-3d="false"],
+[data-interactive-3d="false"] > div,
+[data-interactive-3d="false"] canvas,
+canvas[data-interactive-3d="false"] {
+  touch-action: pan-y !important;
+}
+
+[data-interactive-3d="true"],
+[data-interactive-3d="true"] > div,
+[data-interactive-3d="true"] canvas,
+canvas[data-interactive-3d="true"] {
+  touch-action: none !important;
+}
+
 /* Subtle 3-bar procedural audio equalizer indicator */
 @keyframes vesper-eq-bar {
   0%,
